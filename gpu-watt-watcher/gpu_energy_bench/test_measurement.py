@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from .measurement import measure_execution
+from . import nvml_utils
+from .registry import TestSpec as RegistryTestSpec, evaluate
+from .telemetry import TelemetrySample
+
+
+class FakeSampler:
+    samples_to_return = []
+
+    def __init__(self, index=0, interval_s=0.1):
+        self.index = index
+        self.interval_s = interval_s
+        self.samples = []
+
+    def start(self):
+        self.samples = list(self.samples_to_return)
+
+    def stop(self):
+        return self.samples
+
+    def integrated_energy_joules(self):
+        if len(self.samples) < 2:
+            return None
+        total = 0.0
+        for first, second in zip(self.samples, self.samples[1:]):
+            total += 0.5 * (first.power_w + second.power_w) * (second.t - first.t)
+        return total if total > 0 else None
+
+
+def sample(t, power):
+    return TelemetrySample(t, power, 0, 0, 0, 0, 0)
+
+
+def test_total_energy_counter_is_primary_with_direct_sync_boundaries():
+    FakeSampler.samples_to_return = [sample(0, 100), sample(1, 100)]
+    energies = iter([10.0, 12.5])
+    clocks = iter([4.0, 5.0])
+    events = []
+
+    measured = measure_execution(
+        lambda: events.append("execute") or 42,
+        lambda: events.append("sync"),
+        sampler_factory=FakeSampler,
+        total_energy_reader=lambda _index: next(energies),
+        clock=lambda: next(clocks),
+    )
+
+    assert events == ["sync", "execute", "sync"]
+    assert measured.value == 42
+    assert measured.measurement.energy_j == 2.5
+    assert measured.measurement.method == "nvml_total_energy"
+    assert measured.measurement.valid is True
+    assert measured.measurement.duration_s == 1.0
+    assert measured.measurement.sample_count == 2
+    assert measured.measurement.fallback_reason is None
+
+
+def test_power_integration_fallback_is_deterministic():
+    FakeSampler.samples_to_return = [sample(0, 40), sample(2, 60)]
+    clocks = iter([1.0, 3.0])
+    measured = measure_execution(
+        lambda: None, lambda: None,
+        sampler_factory=FakeSampler,
+        total_energy_reader=lambda _index: None,
+        clock=lambda: next(clocks),
+    )
+    assert measured.measurement.energy_j == 100.0
+    assert measured.measurement.method == "power_sample_integration"
+    assert measured.measurement.valid is True
+    assert "unsupported" in measured.measurement.fallback_reason
+
+
+def test_zero_energy_and_insufficient_samples_are_invalid():
+    FakeSampler.samples_to_return = [sample(0, 0)]
+    clocks = iter([1.0, 2.0])
+    energies = iter([7.0, 7.0])
+    measured = measure_execution(
+        lambda: None, lambda: None,
+        sampler_factory=FakeSampler,
+        total_energy_reader=lambda _index: next(energies),
+        clock=lambda: next(clocks),
+    )
+    assert measured.measurement.energy_j is None
+    assert measured.measurement.method == "unavailable"
+    assert measured.measurement.valid is False
+    assert "not positive" in measured.measurement.fallback_reason
+    assert "fewer than two" in measured.measurement.fallback_reason
+
+
+def test_warmup_energy_is_excluded_from_steady_state_energy():
+    # Simulated NVML counter: allocation/compile/warm-up consume 90 J before
+    # measurement begins; only the 7 J steady-state delta may be reported.
+    cumulative_j = {"value": 0.0}
+    cumulative_j["value"] += 20.0  # prepare/allocation
+    cumulative_j["value"] += 30.0  # compilation
+    cumulative_j["value"] += 40.0  # warm-up
+    FakeSampler.samples_to_return = [sample(0, 50), sample(1, 50)]
+    clocks = iter([10.0, 11.0])
+
+    def execute():
+        cumulative_j["value"] += 7.0
+
+    measured = measure_execution(
+        execute, lambda: None,
+        sampler_factory=FakeSampler,
+        total_energy_reader=lambda _index: cumulative_j["value"],
+        clock=lambda: next(clocks),
+    )
+    assert cumulative_j["value"] == 97.0
+    assert measured.measurement.energy_j == 7.0
+
+
+def test_nvml_total_energy_conversion_is_mockable(monkeypatch):
+    class MockNvml:
+        @staticmethod
+        def nvmlDeviceGetTotalEnergyConsumption(handle):
+            assert handle == "gpu-0"
+            return 12_345
+
+    monkeypatch.setattr(nvml_utils, "_NVML_OK", True)
+    monkeypatch.setattr(nvml_utils, "pynvml", MockNvml)
+    monkeypatch.setattr(nvml_utils, "get_handle", lambda index: f"gpu-{index}")
+    assert nvml_utils.total_energy_joules(0) == 12.345
+
+
+def test_invalid_energy_cannot_pass_an_energy_threshold():
+    passed, checks = evaluate(
+        RegistryTestSpec("test", "kernel", thresholds={"max_energy_j": 10}),
+        {"energy_j": None},
+    )
+    assert passed is False
+    assert len(checks) == 1
+    assert checks[0].passed is False

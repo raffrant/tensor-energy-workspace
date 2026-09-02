@@ -1,0 +1,7 @@
+streamlit
+torch
+nvidia-ml-py
+pandas
+plotly
+pyyaml
+opt_einsum>=3.3

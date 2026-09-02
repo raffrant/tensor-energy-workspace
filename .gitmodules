@@ -1,0 +1,6 @@
+[submodule "tensorcontract"]
+	path = tensorcontract
+	url = https://github.com/raffrant/tensorcontract.git
+[submodule "gpu-watt-watcher"]
+	path = gpu-watt-watcher
+	url = https://github.com/raffrant/gpu-watt-watcher.git

@@ -1,0 +1,80 @@
+ README.md                                                    |  77 [32m++++++++[m[31m-[m
+ benchmarks/autotune_batched_matmul.py                        | 108 [32m++++++++++++[m
+ benchmarks/benchmark_async_cuda_dag.py                       | 152 [32m+++++++++++++++++[m
+ benchmarks/benchmark_cuda_graph_replay.py                    | 136 [32m++++++++++++++++[m
+ benchmarks/benchmark_cutensornet.py                          | 137 [32m++++++++++++++++[m
+ benchmarks/benchmark_layout_planning.py                      | 136 [32m++++++++++++++++[m
+ benchmarks/benchmark_three_qubit_fused_gpu.py                |  83 [32m+++++++++[m[31m-[m
+ benchmarks/calibrate_device_profile.py                       |  47 [32m++++++[m
+ docs/analytical_cost_model.md                                | 133 [32m+++++++++++++++[m
+ docs/async_cuda_scheduling.md                                | 103 [32m++++++++++++[m
+ docs/baseline.md                                             | 108 [32m++++++++++++[m
+ docs/buffer_pool.md                                          |  70 [32m++++++++[m
+ docs/cuda_graph_capture.md                                   | 106 [32m++++++++++++[m
+ docs/current_state.md                                        | 331 [32m+++++++++++++++++++++++++++++++++++++[m
+ docs/cutensornet_adapter.md                                  |  64 [32m++++++++[m
+ docs/device_profile_calibration.md                           | 103 [32m++++++++++++[m
+ docs/engineering_baseline.md                                 | 313 [32m+++++++++++++++++++++++++++++++++++[m
+ docs/execution_dag.md                                        | 101 [32m++++++++++++[m
+ docs/execution_trace.md                                      |  93 [32m+++++++++++[m
+ docs/fault_tolerant_algorithm_discovery.md                   |   4 [32m+[m[31m-[m
+ docs/kernel_candidate_registry.md                            |  76 [32m+++++++++[m
+ docs/layout_aware_planning.md                                |  91 [32m+++++++++++[m
+ docs/liveness_analysis.md                                    |  70 [32m++++++++[m
+ docs/measured_autotuning.md                                  |  82 [32m++++++++++[m
+ docs/memory_budget_slicing.md                                |  81 [32m+++++++++[m
+ docs/plan_serialization.md                                   | 101 [32m++++++++++++[m
+ docs/triton_measured_kernel.md                               |  72 [32m++++++++[m
+ examples/__pycache__/repetition_decode.cpython-310.pyc       | Bin [31m1118[m -> [32m0[m bytes
+ examples/symbolic_numpy_execution.py                         |  93 [32m++++++++++[m[31m-[m
+ pyproject.toml                                               |   1 [32m+[m
+ src/tensorcontract/__pycache__/__init__.cpython-310.pyc      | Bin [31m521[m -> [32m0[m bytes
+ src/tensorcontract/__pycache__/backend.cpython-310.pyc       | Bin [31m2611[m -> [32m0[m bytes
+ src/tensorcontract/__pycache__/ir.cpython-310.pyc            | Bin [31m5070[m -> [32m0[m bytes
+ src/tensorcontract/__pycache__/planner.cpython-310.pyc       | Bin [31m9838[m -> [32m0[m bytes
+ src/tensorcontract/__pycache__/qec.cpython-310.pyc           | Bin [31m8304[m -> [32m0[m bytes
+ src/tensorcontract/__pycache__/rewrite.cpython-310.pyc       | Bin [31m5377[m -> [32m0[m bytes
+ src/tensorcontract/async_cuda.py                             | 456 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/autotune.py                               | 617 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/backend.py                                |  44 [32m++++[m[31m-[m
+ src/tensorcontract/backends/__init__.py                      |  39 [32m++++[m[31m-[m
+ src/tensorcontract/backends/base.py                          |   6 [32m+[m
+ src/tensorcontract/backends/cutensornet.py                   | 289 [32m++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/backends/numpy.py                         | 224 [32m++++++++++++++++++++++++[m[31m-[m
+ src/tensorcontract/backends/torch.py                         | 106 [32m+++++++++++[m[31m-[m
+ src/tensorcontract/backends/trace.py                         | 475 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/buffers.py                                | 159 [32m++++++++++++++++++[m
+ src/tensorcontract/cuda_graph.py                             | 438 [32m+++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/device_profile.py                         | 405 [32m+++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/execution_dag.py                          | 624 [32m++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/kernels.py                                | 475 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/layout.py                                 | 473 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/liveness.py                               | 241 [32m+++++++++++++++++++++++++++[m
+ src/tensorcontract/planner.py                                | 326 [32m+++++++++++++++++++++++++++++++++++[m[31m--[m
+ src/tensorcontract/quantum/monte_carlo.py                    |  49 [32m+++++[m[31m-[m
+ src/tensorcontract/symbolics/__init__.py                     |  14 [32m++[m
+ src/tensorcontract/symbolics/plan_serialization.py           | 583 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ src/tensorcontract/symbolics/planner.py                      | 336 [32m+++++++++++++++++++++++++++++++++++[m[31m---[m
+ tests/__pycache__/test_planner.cpython-310-pytest-8.1.1.pyc  | Bin [31m4574[m -> [32m0[m bytes
+ tests/__pycache__/test_planner.cpython-310.pyc               | Bin [31m2017[m -> [32m0[m bytes
+ tests/__pycache__/test_qec.cpython-310-pytest-8.1.1.pyc      | Bin [31m5051[m -> [32m0[m bytes
+ tests/__pycache__/test_qec.cpython-310.pyc                   | Bin [31m1820[m -> [32m0[m bytes
+ tests/__pycache__/test_rewrites.cpython-310-pytest-8.1.1.pyc | Bin [31m2517[m -> [32m0[m bytes
+ tests/__pycache__/test_rewrites.cpython-310.pyc              | Bin [31m1448[m -> [32m0[m bytes
+ tests/test_analytical_cost_model.py                          | 223 [32m+++++++++++++++++++++++++[m
+ tests/test_async_cuda.py                                     | 161 [32m++++++++++++++++++[m
+ tests/test_autotune.py                                       | 259 [32m+++++++++++++++++++++++++++++[m
+ tests/test_backend_interface.py                              |   2 [32m+[m[31m-[m
+ tests/test_buffer_pool.py                                    | 165 [32m+++++++++++++++++++[m
+ tests/test_cuda_graph.py                                     | 179 [32m++++++++++++++++++++[m
+ tests/test_cutensornet_backend.py                            | 117 [32m+++++++++++++[m
+ tests/test_device_profile.py                                 | 178 [32m++++++++++++++++++++[m
+ tests/test_execution_dag.py                                  | 222 [32m+++++++++++++++++++++++++[m
+ tests/test_execution_trace.py                                | 188 [32m+++++++++++++++++++++[m
+ tests/test_kernel_registry.py                                | 248 [32m++++++++++++++++++++++++++++[m
+ tests/test_layout_planner.py                                 | 207 [32m+++++++++++++++++++++++[m
+ tests/test_liveness.py                                       | 138 [32m++++++++++++++++[m
+ tests/test_memory_budget_slicing.py                          |  90 [32m++++++++++[m
+ tests/test_plan_serialization.py                             | 139 [32m++++++++++++++++[m
+ tests/test_three_qubit_fused_gpu.py                          |  12 [32m++[m
+ 79 files changed, 11925 insertions(+), 54 deletions(-)

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-watt-watcher"
+version = "0.1.0"
+description = "Reliable NVIDIA GPU telemetry and steady-state energy measurement"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "nvidia-ml-py>=11.5",
+  "numpy>=1.23",
+  "pandas>=2.0",
+  "plotly>=5.18",
+  "pyyaml>=6.0",
+  "torch>=2.0",
+]
+
+[project.optional-dependencies]
+app = ["streamlit>=1.30"]
+test = ["pytest>=7.0"]
+tensorcontract = ["opt-einsum>=3.3"]
+
+[project.scripts]
+gpu-energy-bench = "gpu_energy_bench.cli:main"
+tensorcontract-energy-calibrate = "gpu_energy_bench.tensorcontract_calibration:main"
+
+[tool.setuptools.packages.find]
+include = ["gpu_energy_bench*", "gpu_learning_lab*"]
+
+[tool.setuptools.package-data]
+gpu_energy_bench = ["tests.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["gpu_energy_bench", "gpu_learning_lab"]
+python_files = ["test_*.py"]
+addopts = "-q"
