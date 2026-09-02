@@ -1,0 +1,315 @@
+# Tensor Energy Workspace
+
+Tensor Energy Workspace combines two Python packages into a reproducible,
+energy-aware tensor-contraction workflow:
+
+- **TensorContract** plans and executes tensor contractions. It owns the
+  versioned energy-profile schema, validates profiles, estimates plan energy,
+  and can explicitly select the lowest estimated-energy feasible plan.
+- **GPU Watt Watcher** measures steady-state NVIDIA GPU energy, benchmarks
+  TensorContract candidate plans, fits nonnegative energy-model coefficients,
+  and exports profiles that TensorContract can consume.
+
+The packages remain separately installable. TensorContract does not import GPU
+Watt Watcher and does not require CUDA, NVML, pandas, Plotly, or Streamlit.
+Integration crosses the package boundary through a versioned JSON file.
+
+```text
+TensorContract networks and candidate plans
+                    |
+                    v
+        GPU Watt Watcher calibration
+       (CUDA execution + NVML measurement)
+                    |
+                    v
+      versioned energy-profile JSON artifact
+                    |
+                    v
+       TensorContract energy-aware planner
+```
+
+## Repository layout
+
+```text
+tensor-energy-workspace/
+├── tensorcontract/       # planner, execution backends, profile model, tests
+├── gpu-watt-watcher/     # telemetry, measurement, calibration, dashboard
+└── README.md             # workspace guide
+```
+
+See [TensorContract's README](tensorcontract/README.md) and
+[GPU Watt Watcher's README](gpu-watt-watcher/README.md) for package-specific
+features and examples.
+
+## What the integrated workflow does
+
+The calibration workflow:
+
+1. Builds several representative TensorContract networks.
+2. Enumerates every real candidate plan produced for each network.
+3. Reuses identical prepared inputs when comparing plans.
+4. Keeps planning, allocation/transfers, compilation, warm-up, measured
+   execution, and result validation as separate phases.
+5. Synchronizes CUDA immediately before and after measured execution.
+6. Uses NVML cumulative board-energy readings when supported, with
+   trapezoidal integration of power samples as a fallback.
+7. Rejects zero-energy, malformed, or insufficient-sample measurements.
+8. Fits nonnegative coefficients from multiple calibration workloads.
+9. Evaluates prediction error and plan-ranking agreement on held-out networks.
+10. Writes detailed raw measurements separately from the compact profile.
+
+TensorContract estimates a plan using:
+
+```text
+estimated energy (J)
+  = joules_per_flop       * total_flops
+  + joules_per_byte_moved * estimated_bytes_moved
+  + joules_per_launch     * contraction_step_count
+```
+
+Correctness and configured memory limits remain hard constraints. Without both
+an energy profile and the explicit energy objective, the planner retains its
+normal selection behavior.
+
+## Requirements
+
+Common requirements:
+
+- Python 3.10 or newer
+- Linux or Windows for NVIDIA CUDA measurement
+- A recent `pip` and virtual environment support
+
+Real energy calibration additionally requires:
+
+- An NVIDIA GPU and working NVIDIA driver
+- `nvidia-smi` available in the shell
+- A CUDA-enabled PyTorch build compatible with the installed driver
+- NVML access through `nvidia-ml-py`
+
+Check the environment before calibration:
+
+```bash
+nvidia-smi
+python -c "import torch; print(torch.__version__); print(torch.cuda.is_available())"
+```
+
+The second command must print `True` for real GPU calibration.
+
+## Installation
+
+From the workspace root, create one environment for both packages:
+
+```bash
+cd tensor-energy-workspace
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e "./tensorcontract[torch,test]"
+python -m pip install -e "./gpu-watt-watcher[app,test,tensorcontract]"
+```
+
+On Windows PowerShell, activate the environment with:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+If the required Python executable is in a nonstandard directory, invoke it by
+its real path when creating the environment, for example
+`/usr/bin/python3 -m venv .venv`. Do not use a path such as `bin/usr` unless
+that path actually exists on your machine.
+
+Editable installation is important: it makes `tensorcontract` importable from
+the calibration process and avoids `ModuleNotFoundError: No module named
+'tensorcontract'`.
+
+## Run a real calibration
+
+Activate the shared environment, then run:
+
+```bash
+cd gpu-watt-watcher
+tensorcontract-energy-calibrate \
+  --backend torch \
+  --dtype float32 \
+  --min-duration 3 \
+  --warmup 5 \
+  --output profiles/tensorcontract-energy-v1.json \
+  --raw-output profiles/tensorcontract-energy-raw-v1.json
+```
+
+The equivalent module command is:
+
+```bash
+python -m gpu_energy_bench.tensorcontract_calibration \
+  --backend torch --dtype float32 --min-duration 3 --warmup 5 \
+  --output profiles/tensorcontract-energy-v1.json \
+  --raw-output profiles/tensorcontract-energy-raw-v1.json
+```
+
+Use a duration of several seconds so fixed overhead and the telemetry sampling
+interval do not dominate the result. Run separate calibrations for each
+backend/dtype/device combination that will be used for planning.
+
+The profile contains device identity when available, backend, dtype,
+measurement method, calibration timestamp and workload, fitted joules/FLOP,
+joules/byte, and joules/launch coefficients, provenance, quality statistics,
+and a stable content hash. The raw file contains per-plan order, cost metrics,
+phase timings, measured runtime and joules, correctness error, and held-out
+validation results.
+
+Generated profiles and raw telemetry are machine-specific results. Review them
+before sharing and do not commit them accidentally; the package ignores its
+`profiles/` output directory.
+
+## Exercise the workflow without NVIDIA hardware
+
+The deterministic synthetic path validates orchestration, coefficient fitting,
+export, and loading without claiming a physical energy measurement:
+
+```bash
+cd gpu-watt-watcher
+tensorcontract-energy-calibrate \
+  --synthetic \
+  --backend torch \
+  --dtype float32 \
+  --output /tmp/tensorcontract-energy-synthetic-v1.json \
+  --raw-output /tmp/tensorcontract-energy-synthetic-raw-v1.json
+```
+
+Synthetic artifacts are labelled as synthetic fixtures. They are useful for
+tests and integration development, but must not be used as evidence of real
+GPU energy or hardware efficiency.
+
+## Use a profile in TensorContract
+
+Load the profile with the expected backend and dtype, then enable the objective
+explicitly:
+
+```python
+from tensorcontract.energy_calibration import EnergyProfile
+from tensorcontract.planner import PlanConstraints, plan_contraction
+
+profile = EnergyProfile.read_json(
+    "gpu-watt-watcher/profiles/tensorcontract-energy-v1.json",
+    backend="torch",
+    dtype="float32",
+)
+
+# `network` is a tensorcontract.ir.TensorNetwork created by your application.
+result = plan_contraction(
+    network,
+    PlanConstraints(
+        energy_objective=True,
+        energy_profile=profile,
+        backend="torch",
+        dtype="float32",
+        max_memory_bytes=4 * 1024**3,
+    ),
+)
+
+plan = result.selected
+print(plan.estimated_energy_joules, "J")
+print(plan.energy_profile_id)
+print(plan.report())
+```
+
+Loading rejects unsupported schemas, altered hashes, malformed coefficients,
+and requested backend/dtype mismatches. The selected plan and its steps report
+energy in joules and include the profile identity used for the estimate.
+
+To attach estimates without changing the default planner objective, supply
+`energy_profile=profile` but leave `energy_objective=False`. To preserve the
+original behavior completely, omit both fields.
+
+## GPU Watt Watcher commands
+
+Run the Streamlit telemetry dashboard:
+
+```bash
+cd gpu-watt-watcher
+streamlit run gpu_energy_bench/streamlit_app.py
+```
+
+Run the benchmark CLI or inspect its commands:
+
+```bash
+gpu-energy-bench --help
+python -m gpu_energy_bench.cli memory --size-mb 512 --repetitions 50
+```
+
+Telemetry charts remain available for power, temperature, utilization, memory,
+and clocks. The reusable API is
+`gpu_energy_bench.measurement.measure_execution`; callers should prepare,
+compile, and warm up outside its measured callback, provide a direct CUDA
+synchronization callback, and validate results afterward.
+
+## Testing
+
+After installing the editable packages, run focused integration tests first:
+
+```bash
+python -m pytest tensorcontract/tests/test_energy_profile.py \
+  tensorcontract/tests/test_energy_calibration.py
+python -m pytest gpu-watt-watcher/gpu_energy_bench/test_measurement.py \
+  gpu-watt-watcher/gpu_energy_bench/test_tensorcontract_calibration.py
+```
+
+Then run both hardware-independent suites:
+
+```bash
+python -m pytest tensorcontract/tests
+python -m pytest gpu-watt-watcher/gpu_energy_bench \
+  gpu-watt-watcher/gpu_learning_lab
+```
+
+CUDA-specific tests may be skipped when a compatible GPU is unavailable. A
+skip is not measured hardware validation. Deterministic mocked-NVML tests cover
+cumulative-energy readings, power-integration fallback, invalid zero energy,
+insufficient samples, synchronization boundaries, and warm-up exclusion.
+
+## Measurement interpretation and limitations
+
+- NVML measures GPU board energy or integrates board power. It does **not**
+  measure CPU, RAM, storage, cooling, display, or whole-system energy.
+- Cumulative NVML energy is preferred, but not every GPU/driver exposes it. The
+  fallback integrates timestamped power samples with the trapezoidal rule.
+- Very short measurements, zero energy, fewer than two valid fallback samples,
+  and unavailable telemetry are invalid rather than silently reported as zero.
+- Results depend on GPU model, driver, CUDA and library versions, temperature,
+  clock state, laptop power mode, and competing GPU processes.
+- The fitted linear model is an estimate. Recalibrate after changing hardware,
+  backend, dtype, software stack, or workload family.
+- Held-out validation is required to judge usefulness. A good fit on the
+  calibration networks alone does not establish prediction or ranking quality.
+- Current integrated execution calibration targets the Torch backend. The
+  schema can represent other backends, but each needs a compatible real
+  calibration workflow.
+- The software never changes GPU power limits.
+
+## Development and repository hygiene
+
+Keep source, tests, and documentation in Git. Do not commit generated telemetry,
+SQLite databases, calibration outputs tied to one machine, CUDA binaries,
+Python caches, virtual environments, build directories, or test caches.
+
+Before committing, inspect exactly what will be included:
+
+```bash
+git status --short
+git diff --check
+git diff --cached --stat
+```
+
+Typical contribution validation is:
+
+```bash
+python -m pytest tensorcontract/tests
+python -m pytest gpu-watt-watcher/gpu_energy_bench \
+  gpu-watt-watcher/gpu_learning_lab
+```
+
+Real GPU results should state the device, software versions, measurement
+method, duration, sample count, validity, fallback reason if any, and held-out
+prediction/ranking metrics. Never present synthetic fixtures or skipped CUDA
+tests as measured validation.
