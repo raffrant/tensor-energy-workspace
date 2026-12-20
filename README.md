@@ -313,3 +313,26 @@ Real GPU results should state the device, software versions, measurement
 method, duration, sample count, validity, fallback reason if any, and held-out
 prediction/ranking metrics. Never present synthetic fixtures or skipped CUDA
 tests as measured validation.
+
+## Interpreting calibration
+
+From `gpu-watt-watcher`, run
+`python -m gpu_energy_bench.tensorcontract_calibration --expanded` on an
+exclusive GPU. Add `--synthetic` for a CPU workflow check with simulated energy.
+The expanded suite keeps three training chains and two test chains, then
+adds 27 test configurations with a three-legged core and three factor
+matrices. These are configurations of one additional topology.
+
+Calibration matches the CUDA ordinal to an NVML UUID. Process checks are
+snapshots and may be unavailable. Reserve the board throughout the run.
+For finite outputs with equal shape, the Frobenius error limit is
+`atol * sqrt(size) + rtol * norm(reference)` against an FP64 contraction.
+FP32 uses (2e-5, 2e-6) and FP16 uses (0.02, 0.005). Inspect the maximum
+absolute error separately for localized errors. Relative error is undefined
+for a nonzero result against a zero reference.
+
+In the raw JSON, energy_regret is selected measured joules divided by best
+measured joules minus one. Average regret weights workloads equally.
+Inspect prediction error too. The FLOP, estimated byte and contraction-step
+terms are fitted proxies. A zero coefficient can reflect correlated features
+and does not establish zero hardware consumption.

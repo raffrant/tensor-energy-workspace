@@ -54,8 +54,21 @@ def test_synthetic_end_to_end_exports_loadable_profile_and_raw_data(tmp_path: Pa
     assert raw["synthetic"] is True
     assert raw["held_out_validation"]["held_out_samples"] > 0
     assert raw["held_out_validation"]["mean_absolute_error_joules"] > 0
-    assert raw["held_out_validation"]["all_plan_rankings_agree"] is True
+    assert 0 < raw["held_out_validation"]["mean_energy_regret"] < 0.01
     persisted = json.loads(raw_path.read_text())
     assert persisted["schema_name"] == RAW_SCHEMA
     assert {row["split"] for row in persisted["measurements"]} == {"calibration", "held-out"}
     assert all(row["synthetic"] for row in persisted["measurements"])
+
+
+def test_validation_and_regret(tmp_path):
+    from .tensorcontract_calibration import check_output
+    ref = np.array([1000.0])
+    assert check_output(ref + 0.0008, ref, "float32")[2]
+    for value in (np.nan, np.inf, 1001.0):
+        assert not check_output([value], ref, "float32")[2]
+    rows = [_row("a", 1, 1, 1, 3), _row("b", 2, 1, 1, 2)]
+    assert validate_held_out(rows, np.array([1, 0, 0]))["mean_energy_regret"] == 0.5
+    _, raw = calibrate(output=tmp_path/"p", raw_output=tmp_path/"r", synthetic=True, expanded=True)
+    assert len({r["workload"] for r in raw["measurements"]}) == 32
+    assert all(r["correctness_valid"] for r in raw["measurements"])

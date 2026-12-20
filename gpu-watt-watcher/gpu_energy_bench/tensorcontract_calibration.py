@@ -50,6 +50,39 @@ class RawPlanMeasurement:
     warmup_seconds: float = 0.0
     measured_execution_seconds: float = 0.0
     validation_seconds: float = 0.0
+    relative_frobenius_error: float | None = None
+
+
+def reference64(network, plan, execute):
+    copy = network.copy()
+    copy.nodes = {k: v.with_data(v.data.astype(np.float64)) for k, v in network.nodes.items()}
+    return execute(copy, plan)
+
+
+def check_output(actual, reference, dtype):
+    actual = np.asarray(actual, dtype=np.float64)
+    if actual.shape != reference.shape or not (np.isfinite(actual).all() and np.isfinite(reference).all()):
+        return None, None, False
+    atol, rtol = {"float16": (0.02, 0.005), "float32": (2e-5, 2e-6)}[dtype]
+    delta = actual - reference
+    norm = float(np.linalg.norm(reference.ravel()))
+    error = float(np.linalg.norm(delta.ravel()))
+    relative = error / norm if norm else (None if error else 0.0)
+    ok = error <= atol * np.sqrt(actual.size) + rtol * norm
+    return float(np.max(np.abs(delta), initial=0)), relative, bool(ok)
+
+
+def expanded_holdout():
+    _, _, _, Index, TensorNetwork, TensorNode, _, _ = _load_tensorcontract()
+    for i in range(27):
+        rng = np.random.default_rng(500 + i)
+        network = TensorNetwork(open_indices=("x", "y", "z"))
+        for label, size in zip("abcxyz", (6+i, 12, 8, 10, 7, 9)):
+            network.add_index(Index(label, size))
+        for labels in ("abc", "ax", "by", "cz"):
+            shape = tuple(network.indices[k].dimension for k in labels)
+            network.add_node(TensorNode(labels, tuple(labels), data=rng.normal(size=shape).astype(np.float32)))
+        yield f"heldout-star-{i}", network
 
 
 def _load_tensorcontract():
@@ -98,7 +131,7 @@ def held_out_workloads():
 
 
 def fit_nonnegative_coefficients(rows: list[RawPlanMeasurement]) -> tuple[np.ndarray, dict[str, float]]:
-    valid = [row for row in rows if row.measurement_valid and row.correctness_valid and row.energy_per_contraction_joules is not None]
+    valid = [row for row in rows if row.measurement_valid and row.correctness_valid and row.energy_per_contraction_joules is not None and 0 < row.energy_per_contraction_joules < np.inf]
     if len(valid) < 3:
         raise ValueError("at least three valid calibration measurements are required")
     matrix = np.asarray([[row.total_flops, row.bytes_moved, row.step_count] for row in valid], dtype=float)
@@ -123,7 +156,7 @@ def fit_nonnegative_coefficients(rows: list[RawPlanMeasurement]) -> tuple[np.nda
 
 
 def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) -> dict[str, Any]:
-    valid = [row for row in rows if row.measurement_valid and row.correctness_valid and row.energy_per_contraction_joules is not None]
+    valid = [row for row in rows if row.measurement_valid and row.correctness_valid and row.energy_per_contraction_joules is not None and 0 < row.energy_per_contraction_joules < np.inf]
     details = []
     agreements = []
     rankings = []
@@ -135,6 +168,11 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
             details.append({
                 "workload": workload, "plan_name": row.plan_name,
                 "predicted_energy_joules": prediction,
+                "model_terms_joules": {
+                    "flops": float(coefficients[0] * row.total_flops),
+                    "estimated_bytes": float(coefficients[1] * row.bytes_moved),
+                    "steps": float(coefficients[2] * row.step_count),
+                },
                 "measured_energy_joules": row.energy_per_contraction_joules,
                 "absolute_error_joules": absolute,
                 "relative_error": absolute / row.energy_per_contraction_joules,
@@ -154,6 +192,7 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
             "predicted_lowest_energy_plan": predicted_best.plan_name,
             "predicted_lowest_energy_plan_order": predicted_best.plan_order,
             "agreement": agrees,
+            "energy_regret": predicted_best.energy_per_contraction_joules / measured_best.energy_per_contraction_joules - 1,
         })
     return {
         "held_out_samples": len(details),
@@ -161,6 +200,7 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
         "mean_relative_error": float(np.mean([item["relative_error"] for item in details])) if details else None,
         "plan_ranking_agreement_fraction": float(np.mean(agreements)) if agreements else None,
         "all_plan_rankings_agree": bool(agreements and all(agreements)),
+        "mean_energy_regret": float(np.mean([r["energy_regret"] for r in rankings])) if rankings else None,
         "rankings": rankings,
         "details": details,
     }
@@ -173,10 +213,10 @@ def _synthetic_measurements(split: str, workloads, backend: str, dtype: str) -> 
     for workload_index, (name, network) in enumerate(workloads):
         planning = plan_contraction(network, PlanConstraints(precision_bytes=4))
         plans = planning.candidates
-        reference = execute_numpy(network, plans[0])
+        reference = reference64(network, plans[0], execute_numpy)
         for plan_index, plan in enumerate(plans):
             actual = execute_numpy(network, plan)
-            error = float(np.max(np.abs(actual - reference), initial=0.0))
+            error, relative, correct = check_output(actual, reference, dtype)
             energy = float(np.dot(truth, (plan.total_flops, plan.estimated_bytes_moved, len(plan.steps))))
             # Fixed small held-out perturbation prevents a perfect-fit claim.
             if split == "held-out":
@@ -185,8 +225,8 @@ def _synthetic_measurements(split: str, workloads, backend: str, dtype: str) -> 
                 split, name, plan.name, tuple((step.left, step.right) for step in plan.steps),
                 backend, dtype, plan.total_flops, plan.estimated_bytes_moved,
                 plan.peak_elements, len(plan.steps), 1, energy / 70.0, energy, energy,
-                "synthetic-fixture", True, 0, None, error, error <= 1e-5, True,
-                planning.planning_seconds, 0.0, 0.0, 0.0, energy / 70.0, 0.0,
+                "synthetic-fixture", True, 0, None, error, correct, True,
+                planning.planning_seconds, 0.0, 0.0, 0.0, energy / 70.0, 0.0, relative,
             ))
     return rows
 
@@ -194,12 +234,14 @@ def _synthetic_measurements(split: str, workloads, backend: str, dtype: str) -> 
 def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_index: int, iterations: int, warmup: int, interval: float, min_duration: float) -> list[RawPlanMeasurement]:
     execute_numpy, execute_torch, _, _, _, _, PlanConstraints, plan_contraction = _load_tensorcontract()
     import torch
+    from .device_match import physical_index
+    board = physical_index(torch.cuda.get_device_properties(gpu_index).uuid)
     torch_dtype = getattr(torch, dtype)
     rows = []
     for name, network in workloads:
         planning = plan_contraction(network, PlanConstraints(precision_bytes=torch.tensor([], dtype=torch_dtype).element_size()))
         plans = planning.candidates
-        reference = execute_numpy(network, plans[0])
+        reference = reference64(network, plans[0], execute_numpy)
         preparation_started = time.perf_counter()
         bindings = {
             node_name: torch.as_tensor(node.data, device=f"cuda:{gpu_index}", dtype=torch_dtype)
@@ -236,14 +278,14 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
 
             measured = measure_execution(
                 execute_repeatedly,
-                lambda: torch.cuda.synchronize(gpu_index), gpu_index=gpu_index,
+                lambda: torch.cuda.synchronize(gpu_index), gpu_index=board,
                 sample_interval_s=interval,
             )
             validation_started = time.perf_counter()
             actual = measured.value.float().cpu().numpy()
-            error = float(np.max(np.abs(actual - reference), initial=0.0))
+            error, relative, correct = check_output(actual, reference, dtype)
             validation_seconds = time.perf_counter() - validation_started
-            valid = bool(measured.measurement.valid and error <= (2e-2 if dtype == "float16" else 2e-5))
+            valid = bool(measured.measurement.valid and correct)
             energy = measured.measurement.energy_j if valid else None
             rows.append(RawPlanMeasurement(
                 split, name, plan.name, tuple((step.left, step.right) for step in plan.steps),
@@ -251,29 +293,31 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
                 plan.peak_elements, len(plan.steps), measured_iterations,
                 measured.measurement.duration_s / measured_iterations,
                 energy, None if energy is None else energy / measured_iterations,
-                measured.measurement.method, valid, measured.measurement.sample_count,
-                measured.measurement.fallback_reason, error, error <= (2e-2 if dtype == "float16" else 2e-5), False,
+                measured.measurement.method, measured.measurement.valid, measured.measurement.sample_count,
+                measured.measurement.fallback_reason, error, correct, False,
                 planning.planning_seconds, preparation_seconds,
                 compilation_seconds, warmup_seconds,
-                measured.measurement.duration_s, validation_seconds,
+                measured.measurement.duration_s, validation_seconds, relative,
             ))
     return rows
 
 
-def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: str = "float32", gpu_index: int = 0, iterations: int = 0, warmup: int = 3, interval: float = 0.05, min_duration: float = 3.0, synthetic: bool = False):
+def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: str = "float32", gpu_index: int = 0, iterations: int = 0, warmup: int = 3, interval: float = 0.05, min_duration: float = 3.0, synthetic: bool = False, expanded: bool = False):
+    validation = held_out_workloads() + (tuple(expanded_holdout()) if expanded else ())
     _, _, EnergyProfile, _, _, _, _, _ = _load_tensorcontract()
     generated_at = datetime.now(timezone.utc).isoformat()
     if synthetic:
         training = _synthetic_measurements("calibration", representative_workloads(), backend, dtype)
-        held_out = _synthetic_measurements("held-out", held_out_workloads(), backend, dtype)
+        held_out = _synthetic_measurements("held-out", validation, backend, dtype)
         device_name, device_uuid, method = "SYNTHETIC TEST DEVICE", None, "synthetic-fixture"
     else:
         import torch
         if not torch.cuda.is_available():
             raise RuntimeError("compatible NVIDIA CUDA hardware is unavailable; use --synthetic only for workflow testing")
         training = _real_measurements("calibration", representative_workloads(), backend, dtype, gpu_index, iterations, warmup, interval, min_duration)
-        held_out = _real_measurements("held-out", held_out_workloads(), backend, dtype, gpu_index, iterations, warmup, interval, min_duration)
-        identity = nv.identify(gpu_index)
+        held_out = _real_measurements("held-out", validation, backend, dtype, gpu_index, iterations, warmup, interval, min_duration)
+        from .device_match import physical_index
+        identity = nv.identify(physical_index(torch.cuda.get_device_properties(gpu_index).uuid))
         device_name, device_uuid = identity["name"], identity["uuid"]
         methods = {row.measurement_method for row in training + held_out}
         method = methods.pop() if len(methods) == 1 else "mixed"
@@ -329,6 +373,7 @@ def main() -> None:
     parser.add_argument("--min-duration", type=float, default=3.0)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--interval", type=float, default=0.05)
+    parser.add_argument("--expanded", action="store_true")
     parser.add_argument("--synthetic", action="store_true")
     args = parser.parse_args()
     if args.iterations < 0 or args.warmup < 0 or args.interval <= 0 or args.min_duration <= 0:
@@ -337,7 +382,7 @@ def main() -> None:
         output=args.output, raw_output=args.raw_output, backend=args.backend,
         dtype=args.dtype, gpu_index=args.gpu, iterations=args.iterations,
         warmup=args.warmup, interval=args.interval,
-        min_duration=args.min_duration, synthetic=args.synthetic,
+        min_duration=args.min_duration, synthetic=args.synthetic, expanded=args.expanded,
     )
     print(f"profile: {args.output} ({profile.profile_id})")
     print(f"raw measurements: {args.raw_output}")
