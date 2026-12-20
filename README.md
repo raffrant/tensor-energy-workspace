@@ -377,3 +377,34 @@ keeps the default. Reuse the returned plan with TensorContract's
 `execute_torch(network, plan, bindings)` on matching inputs. Recheck after
 changes in shape, dtype, device or software. Tuning itself consumes energy.
 Divide tuning joules by savings per call to estimate break-even reuse.
+
+## Use measured hardware counters for optimization
+
+The standalone GPU Watt Watcher collector exports a separate counter
+calibration report. This model predicts whole-board joules using a timed
+call and Nsight Compute activity. Keep it separate from the FLOP/byte
+profile used to plan a network before execution.
+
+After installing TensorContract, inspect a watcher report with
+
+```bash
+python -m tensorcontract.counter_energy calibration.json --tolerance 0.001 --max-ms 30 --calls 1000 --setup-j 2 --stable-only
+```
+
+This example assumes 1,000 repetitions and a one-time cost of 2 J per
+switch. Replace those assumptions with your application costs. The command
+reports alternatives with positive projected net savings, grouped by run,
+topology and duty cycle. Each alternative must already have passed the
+watcher's repeated accuracy, control and noise checks. The latency limit
+bounds the worst observed trial mean. The memory filter `--max-bytes`
+uses PyTorch peak allocated bytes. Use `--gpu-uuid` with the exact report
+identifier to narrow down multiple devices.
+
+For your own already-profiled orders, use
+`tensorcontract.counter_energy.shortlist` with the report's
+`models["counters"]` and a mapping from order names to dictionaries
+containing `seconds` per call and `features` as in the report observations.
+Pass the GPU UUID, architecture, baseline name and desired count. The
+shortlist preserves the baseline and prioritizes challengers for direct
+measurement. It rejects missing model features and unfamiliar devices.
+Confirm the result under the intended load before changing execution.
