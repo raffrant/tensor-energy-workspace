@@ -443,3 +443,18 @@ for the whole case. The standalone `gpu_energy_audit.network` command also
 accepts `--stable-only` when selecting or reloading a plan. Reload checks
 the stored measurements. A fresh measurement is required to establish the
 current power state.
+
+### Calibration and measurement limits
+
+Real TensorContract calibration warms each operation for at least 1.25 seconds
+and requires a measured interval of at least one second. A readable cumulative
+energy counter disables concurrent sample polling during that interval.
+Zero power samples are expected with this method. If the closing counter read
+fails, discard the measurement. Check the recorded method before pooling runs
+with sampled-power results.
+
+For new standalone reports look for `state_check` equal to `cap-duty-v2`.
+Rebuild older reports from raw measurements to apply the tighter power-state
+test. A model can have small average errors and still select the wrong plan.
+Check held-out energy regret and verify the shortlist on the target GPU before
+changing defaults.

@@ -133,3 +133,23 @@ def test_invalid_energy_cannot_pass_an_energy_threshold():
     assert passed is False
     assert len(checks) == 1
     assert checks[0].passed is False
+
+
+def test_quiet_counter_does_not_poll_or_rerun():
+    class Quiet(FakeSampler):
+        def start(self):
+            raise AssertionError("counter isolation violated")
+
+        def stop(self):
+            raise AssertionError("never started")
+
+    for last, valid in ((3., True), (None, False), (float("inf"), False), (0., False)):
+        calls = []
+        values = iter([1., last])
+        stamps = iter([10., 12.])
+        result = measure_execution(lambda: calls.append(1), lambda: None,
+                                   sampler_factory=Quiet, total_energy_reader=lambda _: next(values),
+                                   clock=lambda: next(stamps), isolate_counter=True)
+        assert calls == [1]
+        assert result.measurement.valid == valid
+        assert result.measurement.sample_count == 0

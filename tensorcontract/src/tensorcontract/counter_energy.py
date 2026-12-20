@@ -53,16 +53,21 @@ def verified_choices(report, *, tolerance=None, max_ms=None, max_bytes=None, cal
         if gpu_uuid is not None and case["gpu_uuid"] != gpu_uuid:
             continue
         options = []
-        if case["clean_controls"] < 3 or case["noise"] is None:
+        if (type(case["clean_controls"]) is not int or case["clean_controls"] < 3
+                or case["noise"] is None or not 0 <= case["noise"] < math.inf):
             continue
         for alt in case["alternatives"]:
             matched = alt.get("matched_state")
             if matched is None:
                 matched = (not case.get("mixed_states", True)
                            and case.get("power_states") in (["power_capped"], ["unconstrained"]))
-            if stable_only and not matched:
+            if stable_only and matched is not True:
                 continue
-            if (alt["pairs"] < 3 or (tolerance is not None and alt["max_error"] > tolerance)
+            if (type(alt["pairs"]) is not int or not 3 <= alt["pairs"] <= case["clean_controls"]
+                    or alt["max_error"] is None or not 0 <= alt["max_error"] < math.inf
+                    or alt["worst_ms"] is None or not 0 < alt["worst_ms"] < math.inf
+                    or (alt["peak_bytes"] is not None and not 0 <= alt["peak_bytes"] < math.inf)
+                    or (tolerance is not None and alt["max_error"] > tolerance)
                     or (max_ms is not None and alt["worst_ms"] > max_ms)
                     or (max_bytes is not None and (alt["peak_bytes"] is None or alt["peak_bytes"] > max_bytes))):
                 continue

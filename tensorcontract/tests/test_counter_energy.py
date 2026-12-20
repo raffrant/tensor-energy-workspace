@@ -43,3 +43,11 @@ def test_matched_alternative_survives_unrelated_power_state_change():
                               dict(common, variant="tf32-24", matched_state=False, saved_j_per_call=.2)])
     assert verified_choices({"decisions": [case]}, stable_only=True)[0]["variant"] == "fp16-8"
     assert verified_choices({"decisions": [case]})[0]["variant"] == "tf32-24"
+
+
+@pytest.mark.parametrize("bad", [{"max_error": float("nan")}, {"worst_ms": float("inf")},
+                                 {"peak_bytes": -1}, {"pairs": 4}])
+def test_malformed_evidence_does_not_bypass_budgets(bad):
+    alt = dict(pairs=3, saved_j_per_call=2., max_error=.01, worst_ms=3., peak_bytes=1024)
+    report = dict(decisions=[dict(clean_controls=3, noise=.01, alternatives=[{**alt, **bad}])])
+    assert verified_choices(report, max_ms=4., max_bytes=2048, tolerance=.02) == []

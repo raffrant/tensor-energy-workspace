@@ -294,6 +294,11 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
             for _ in range(warmup):
                 operation()
             torch.cuda.synchronize(gpu_index)
+            # Match the timed operation before sampling a rolling NVML power average.
+            while time.perf_counter() - warmup_started < 1.25:
+                for _ in range(8):
+                    operation()
+                torch.cuda.synchronize(gpu_index)
             warmup_seconds = time.perf_counter() - warmup_started
             measured_iterations = iterations
             if measured_iterations == 0:
@@ -321,12 +326,14 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
             measured = measure_execution(
                 execute_repeatedly,
                 lambda: torch.cuda.synchronize(gpu_index), gpu_index=board,
-                sample_interval_s=interval,
+                sample_interval_s=interval, isolate_counter=True,
             )
             validation_started = time.perf_counter()
             actual = measured.value.float().cpu().numpy()
             error, relative, correct = check_output(actual, reference, dtype)
             validation_seconds = time.perf_counter() - validation_started
+            if measured.measurement.duration_s < 1.0:
+                raise RuntimeError("energy window shorter than one second; increase iterations or use auto timing")
             valid = bool(measured.measurement.valid and correct)
             energy = measured.measurement.energy_j if valid else None
             rows.append(RawPlanMeasurement(
