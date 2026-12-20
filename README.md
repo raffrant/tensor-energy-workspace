@@ -458,3 +458,33 @@ Rebuild older reports from raw measurements to apply the tighter power-state
 test. A model can have small average errors and still select the wrong plan.
 Check held-out energy regret and verify the shortlist on the target GPU before
 changing defaults.
+
+### Hardware check for fallback metering
+
+From the bundled gpu-watt-watcher folder, on an otherwise idle CUDA device
+with a readable NVML energy counter, run the following in a fresh directory.
+
+```bash
+python -m gpu_energy_bench.verify_meter runs/meter
+python -m gpu_energy_bench.meter_report runs/meter
+```
+
+Six processes vary input seeds and cover every order of three measurements.
+Each uses 3,200 FP16 products of resident 2048 × 2048 matrices. The isolated
+case reads only the cumulative counter. The fallback case deliberately makes
+the counter unavailable to the measurement routine while polling real NVML
+power. The shadow case also records the cumulative counter privately across
+the same work to check agreement. Each result must pass the FP64 output
+check at relative error 0.001. The sampler uses the nearest reading at the
+edges and rejects intervals under one second, fewer than ten valid samples
+or gaps longer than 2.5 polling periods.
+
+Review meter-report.json for both same-window differences and separate-run
+differences. The latter include changes in runtime, board state and polling
+cost. Both APIs read the same board. Agreement cannot establish absolute
+accuracy without an independent meter.
+
+TensorContract requires a single measurement method across calibration
+and validation. A successful meter check verifies execution, numerical
+accuracy and coverage. Inspect the reported disagreement before interpreting
+absolute joules or comparing energy across APIs.

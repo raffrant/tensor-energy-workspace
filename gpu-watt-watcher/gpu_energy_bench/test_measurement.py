@@ -153,3 +153,39 @@ def test_quiet_counter_does_not_poll_or_rerun():
         assert calls == [1]
         assert result.measurement.valid == valid
         assert result.measurement.sample_count == 0
+
+
+def test_real_sampler_fallback_handles_edges_gaps_and_sparse_windows():
+    from .telemetry import TelemetrySampler
+
+    class Recorded(TelemetrySampler):
+        def start(self):
+            self._t0 = 5.
+            self.samples = trace
+
+    def measure():
+        stamps = iter([6., 8.])
+        return measure_execution(lambda: 1, lambda: None, sampler_factory=Recorded,
+                                 total_energy_reader=lambda _: None, clock=lambda: next(stamps),
+                                 isolate_counter=True).measurement
+
+    trace = [sample(.98, 900)] + [sample(1.05+i*.1, 50) for i in range(20)] + [sample(3.1, 900)]
+    result = measure()
+    assert result.valid and result.sample_count == 20
+    assert abs(result.energy_j - 100) < 1e-8
+    del trace[6:10]
+    assert not measure().valid
+    trace = trace[:6]
+    assert not measure().valid
+
+
+def test_meter_report_rechecks_saved_power():
+    import pytest
+    from .meter_report import check_trace
+
+    record = dict(duration_s=2., sample_count=20, energy_j=100.,
+                  trace=[(.05+.1*i, 50.) for i in range(20)])
+    check_trace(record)
+    record["energy_j"] = 99.
+    with pytest.raises(ValueError, match="integrated energy"):
+        check_trace(record)

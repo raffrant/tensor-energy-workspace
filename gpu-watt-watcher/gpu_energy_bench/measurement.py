@@ -91,12 +91,15 @@ def measure_execution(
         result = EnergyMeasurement(None, "unavailable", False, duration, 0,
                                    "isolated energy counter failed or reset")
         return MeasuredExecution(value, result, sampler)
-    integrated = sampler.integrated_energy_joules()
+    if hasattr(sampler, "power_window"):
+        integrated, sample_count = sampler.power_window(start, end)
+    else:
+        integrated = sampler.integrated_energy_joules()
     if integrated is not None and 0 < integrated < math.inf and duration > 0:
         result = EnergyMeasurement(integrated, "power_sample_integration", True,
                                    duration, sample_count, fallback_reason)
     else:
-        reason = "fewer than two valid power samples" if sample_count < 2 else "integrated energy was not positive"
+        reason = "fewer than two valid power samples" if sample_count < 2 else "inadequate power coverage or nonpositive energy"
         result = EnergyMeasurement(None, "unavailable", False, duration,
                                    sample_count, f"{fallback_reason}; {reason}")
     return MeasuredExecution(value, result, sampler)

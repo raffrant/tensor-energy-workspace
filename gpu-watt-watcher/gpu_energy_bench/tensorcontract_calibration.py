@@ -132,10 +132,18 @@ def held_out_workloads():
     )
 
 
+def _single_method(rows):
+    methods = {row.measurement_method for row in rows}
+    if len(methods) != 1:
+        raise ValueError("use one measurement method across calibration and validation")
+    return methods.pop()
+
+
 def fit_nonnegative_coefficients(rows: list[RawPlanMeasurement]) -> tuple[np.ndarray, dict[str, float]]:
     valid = [row for row in rows if row.measurement_valid and row.correctness_valid and row.energy_per_contraction_joules is not None and 0 < row.energy_per_contraction_joules < np.inf]
     if len(valid) < 3:
         raise ValueError("at least three valid calibration measurements are required")
+    _single_method(valid)
     matrix = np.asarray([[row.total_flops, row.bytes_moved, row.step_count] for row in valid], dtype=float)
     target = np.asarray([row.energy_per_contraction_joules for row in valid], dtype=float)
     best = None
@@ -371,8 +379,6 @@ def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: 
         from .device_match import physical_index
         identity = nv.identify(physical_index(torch.cuda.get_device_properties(gpu_index).uuid))
         device_name, device_uuid = identity["name"], identity["uuid"]
-        methods = {row.measurement_method for row in training + held_out}
-        method = methods.pop() if len(methods) == 1 else "mixed"
         invalid = [
             f"{row.split}/{row.workload}/{row.plan_name}"
             for row in training + held_out
@@ -383,6 +389,7 @@ def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: 
                 "calibration requires every candidate plan to have valid energy and "
                 f"correct output; invalid: {', '.join(invalid)}"
             )
+        method = _single_method(training + held_out)
     held_out_quality = validate_held_out(held_out, coefficients)
     profile = EnergyProfile(
         device_name=device_name, device_uuid=device_uuid, backend=backend, dtype=dtype,

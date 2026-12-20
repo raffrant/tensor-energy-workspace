@@ -94,3 +94,11 @@ def test_plan_search_is_distinct_and_has_one_default_and_one_choice(tmp_path):
         assert len({r["plan_order"] for r in rows}) == len(rows) >= 2
         assert sum(r["planner_selected"] for r in rows) == 1
         assert sum(r["default_selected"] for r in rows) == 1
+
+
+def test_mixed_meters_are_not_fitted():
+    from dataclasses import replace
+    rows = [_row(str(i), i, i+1, 1, .2) for i in range(3)]
+    rows[-1] = replace(rows[-1], measurement_method="power_sample_integration")
+    with pytest.raises(ValueError, match="one measurement method"):
+        fit_nonnegative_coefficients(rows)

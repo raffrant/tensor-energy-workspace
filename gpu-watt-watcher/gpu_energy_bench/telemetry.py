@@ -82,6 +82,21 @@ class TelemetrySampler:
             e += 0.5 * (a.power_w + b.power_w) * dt
         return e if e > 0.0 else None
 
+    def power_window(self, start: float, end: float):
+        """Return full-window joules and count in the perf_counter clock domain."""
+        points = [(self._t0 + s.t, s.power_w) for s in self.samples
+                  if start <= self._t0 + s.t <= end and math.isfinite(s.power_w) and s.power_w > 0]
+        count = len(points)
+        if count < 10 or end - start < 1:
+            return None, count
+        points = [(start, points[0][1]), *points, (end, points[-1][1])]
+        joules = 0.
+        for (t, p), (u, q) in zip(points, points[1:]):
+            if not 0 <= u - t <= 2.5 * self.interval_s:
+                return None, count
+            joules += (u - t) * (p + q) / 2
+        return joules, count
+
     def valid_power_sample_count(self) -> int:
         return sum(math.isfinite(s.power_w) and s.power_w > 0.0 for s in self.samples)
 
