@@ -33,3 +33,13 @@ def test_filter_devices_and_power_states():
     assert not verified_choices(report, stable_only=True)
     assert not verified_choices(report, gpu_uuid="b")
     assert verified_choices(report, gpu_uuid="a")
+
+
+def test_matched_alternative_survives_unrelated_power_state_change():
+    common = dict(pairs=3, max_error=.001, worst_ms=1, peak_bytes=None)
+    case = dict(clean_controls=3, noise=.01, mixed_states=True,
+                power_states=["power_capped", "unconstrained"],
+                alternatives=[dict(common, variant="fp16-8", matched_state=True, saved_j_per_call=.1),
+                              dict(common, variant="tf32-24", matched_state=False, saved_j_per_call=.2)])
+    assert verified_choices({"decisions": [case]}, stable_only=True)[0]["variant"] == "fp16-8"
+    assert verified_choices({"decisions": [case]})[0]["variant"] == "tf32-24"

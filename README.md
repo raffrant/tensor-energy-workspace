@@ -432,3 +432,14 @@ networks. Check measured results and overhead in `decision.json`.
 network structure. It checks the current numerical result against FP64.
 The earlier energy measurements apply to the original workload. Retune
 when values, precision, system load or power settings change materially.
+
+### Power-state checks
+
+Use `--stable-only` with `tensorcontract.counter_energy` for the standalone
+watcher's calibration and SM sweep reports. This filter uses each alternative's
+paired power states, so unrelated variants no longer invalidate a matched
+comparison. Reports without pair-level evidence require one known state
+for the whole case. The standalone `gpu_energy_audit.network` command also
+accepts `--stable-only` when selecting or reloading a plan. Reload checks
+the stored measurements. A fresh measurement is required to establish the
+current power state.

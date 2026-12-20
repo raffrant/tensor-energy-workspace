@@ -52,12 +52,16 @@ def verified_choices(report, *, tolerance=None, max_ms=None, max_bytes=None, cal
     for case in report["decisions"]:
         if gpu_uuid is not None and case["gpu_uuid"] != gpu_uuid:
             continue
-        if stable_only and (case.get("mixed_states", True) or "unknown" in case["power_states"]):
-            continue
         options = []
         if case["clean_controls"] < 3 or case["noise"] is None:
             continue
         for alt in case["alternatives"]:
+            matched = alt.get("matched_state")
+            if matched is None:
+                matched = (not case.get("mixed_states", True)
+                           and case.get("power_states") in (["power_capped"], ["unconstrained"]))
+            if stable_only and not matched:
+                continue
             if (alt["pairs"] < 3 or (tolerance is not None and alt["max_error"] > tolerance)
                     or (max_ms is not None and alt["worst_ms"] > max_ms)
                     or (max_bytes is not None and (alt["peak_bytes"] is None or alt["peak_bytes"] > max_bytes))):
@@ -81,7 +85,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-bytes", type=int)
     parser.add_argument("--calls", type=int, default=1)
     parser.add_argument("--setup-j", type=float, default=0.)
-    parser.add_argument("--stable-only", action="store_true", help="exclude mixed or unknown power states")
+    parser.add_argument("--stable-only", action="store_true", help="require the candidate and controls to share one known power state")
     parser.add_argument("--gpu-uuid", help="filter recommendations to one measured device")
     args = vars(parser.parse_args())
     report = json.loads(args.pop("report").read_text())
