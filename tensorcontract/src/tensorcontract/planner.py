@@ -463,26 +463,73 @@ def _greedy(network: TensorNetwork, constraints: PlanConstraints, mode: str) -> 
     return _build_plan(mode, steps, peak, score, constraints.exact)
 
 
+def _energy_beam(network, constraints):
+    """Bounded lookahead for small networks. Greedy paths remain eligible."""
+    live = {k: v.indices for k, v in network.nodes.items()}
+    peak = max(_tensor_elements(network, inds, frozenset()) for inds in live.values())
+    beam = [(0.0, peak, live, [])]
+    for depth in range(len(live) - 1):
+        choices = []
+        for cost, peak, state, steps in beam:
+            for a, b in combinations(sorted(state), 2):
+                step = _step(network, state, a, b, depth, constraints)
+                if (constraints.max_intermediate_elements and
+                        step.output_elements > constraints.max_intermediate_elements):
+                    continue
+                if constraints.max_memory_bytes and step.output_elements * constraints.precision_bytes > constraints.max_memory_bytes:
+                    continue
+                updated = state.copy()
+                del updated[a], updated[b]
+                updated[step.output] = step.output_indices
+                choices.append((cost + step.estimated_energy_joules,
+                                max(peak, step.output_elements), updated, steps + [step]))
+        beam = sorted(choices, key=lambda x: x[:2])[:constraints.beam_width]
+    for i, (_, peak, _, steps) in enumerate(beam):
+        score = (constraints.objective_flops_weight * sum(s.flops for s in steps)
+                 + constraints.objective_memory_weight * peak)
+        yield _build_plan(f"beam-{i}", steps, peak, score, constraints.exact)
+
+
 def plan_contraction(network: TensorNetwork, constraints: PlanConstraints) -> PlanningResult:
     started = perf_counter()
     modes = (
         ("flops", "memory", "balanced", "energy")
         if constraints.energy_objective else ("flops", "memory", "balanced")
     )
-    candidates = tuple(_greedy(network, constraints, mode) for mode in modes)
     if constraints.energy_objective:
-        selected_before_policy = min(
-            candidates,
-            key=lambda p: (
-                float("inf") if p.estimated_energy_joules is None else p.estimated_energy_joules,
-                p.total_flops, p.peak_elements, p.name,
-            ),
-        )
-    else:
-        selected_before_policy = min(
-            candidates,
-            key=lambda p: (p.score, p.total_flops, p.peak_elements, p.name),
-        )
+        if constraints.beam_width < 1:
+            raise ValueError("beam_width must be positive")
+        unique = {}
+        failure = None
+        for mode in modes:
+            try:
+                plan = _greedy(network, constraints, mode)
+            except MemoryError as error:
+                failure = error
+                continue
+            unique.setdefault(tuple((s.left, s.right) for s in plan.steps), plan)
+        if 2 <= len(network.nodes) <= 8:
+            for plan in _energy_beam(network, constraints):
+                unique.setdefault(tuple((s.left, s.right) for s in plan.steps), plan)
+        feasible = []
+        for plan in unique.values():
+            try:
+                feasible.append(_apply_memory_policy(network, plan, constraints))
+            except MemoryBudgetError as error:
+                failure = error
+        if not feasible:
+            raise failure or MemoryError("no feasible contraction")
+        # A sliced schedule repeats work outside the unsliced profile model.
+        # Prefer directly modeled plans whenever available.
+        selected = min(feasible, key=lambda p: (
+            bool(p.slicing_indices),
+            float("inf") if p.estimated_energy_joules is None else p.estimated_energy_joules,
+            p.total_flops, p.peak_elements, p.name.startswith("beam-"), p.name))
+        return PlanningResult(selected, tuple(feasible), perf_counter() - started)
+    candidates = tuple(_greedy(network, constraints, mode) for mode in modes)
+    selected_before_policy = min(
+        candidates, key=lambda p: (p.score, p.total_flops, p.peak_elements, p.name),
+    )
     selected = _apply_memory_policy(network, selected_before_policy, constraints)
     candidates = tuple(
         selected if candidate is selected_before_policy else candidate

@@ -336,3 +336,44 @@ measured joules minus one. Average regret weights workloads equally.
 Inspect prediction error too. The FLOP, estimated byte and contraction-step
 terms are fitted proxies. A zero coefficient can reflect correlated features
 and does not establish zero hardware consumption.
+
+## Choosing a contraction order
+
+With an energy profile and `energy_objective=True`, networks with two to
+eight tensors also explore up to `beam_width` partial orders per depth.
+The planner retains greedy alternatives, removes repeated orders, applies
+memory policy per candidate and prefers feasible unsliced plans. Sliced
+plans reuse unsliced scores as heuristics. Neither the finite search nor
+the linear cost model guarantees an optimum.
+
+Calibration benchmarks up to three distinct orders per network, including
+the default and the energy planner's actual choice on held-out inputs.
+Training uses a FLOP-only search prior. Inspect `held_out_validation.rankings`
+in the raw output. Positive `saved_vs_default_joules` favors the model.
+Regret refers only to the measured shortlist. Single-pass calibration
+is exploratory and cannot establish a reliable saving by itself.
+
+For a repeated workload, run from `gpu-watt-watcher` on an exclusive CUDA GPU
+
+```bash
+python -m gpu_energy_bench.tune_orders --output runs/tuning.json
+```
+
+This checks the two example chains. To tune your own real, fully bound
+network, use the Python API with the same tensor values and device you
+intend to run. The FP64 CPU reference must fit in host memory.
+
+```python
+from gpu_energy_bench.tune_orders import tune
+plan, evidence = tune(network, gpu=0, trials=3, seconds=2.0)
+print(evidence["chosen"], evidence["noise"], evidence["order"])
+```
+
+The tuner tests the default and low-work alternatives, repeats the default
+as a control and alternates measurement order. A replacement must beat
+both controls in every round by a ratio greater than one plus the larger
+of 5% and twice the largest relative control disagreement. Otherwise it
+keeps the default. Reuse the returned plan with TensorContract's
+`execute_torch(network, plan, bindings)` on matching inputs. Recheck after
+changes in shape, dtype, device or software. Tuning itself consumes energy.
+Divide tuning joules by savings per call to estimate break-even reuse.

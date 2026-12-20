@@ -110,3 +110,21 @@ def test_energy_objective_requires_compatible_profile():
         PlanConstraints(energy_objective=True, energy_profile=_profile(), backend="triton")
     with pytest.raises(ValueError, match="dtype"):
         PlanConstraints(energy_objective=True, energy_profile=_profile(), dtype="float16")
+
+
+def test_beam_finds_cheaper_complete_order_and_executes():
+    import numpy as np
+    from tensorcontract.ir import Index, TensorNetwork, TensorNode
+    from tensorcontract.backend import execute_numpy
+    network = TensorNetwork(open_indices=("a", "d"))
+    for label, size in zip("abcd", (4, 2, 4, 16)):
+        network.add_index(Index(label, size))
+    for label in ("ab", "bc", "cd"):
+        shape = tuple(network.indices[i].dimension for i in label)
+        network.add_node(TensorNode(label, tuple(label), data=np.ones(shape)))
+    result = plan_contraction(network, PlanConstraints(
+        energy_objective=True, energy_profile=_profile(joules_per_byte_moved=0)))
+    assert result.selected.total_flops == 256
+    assert result.selected.name.startswith("beam-")
+    assert len(result.candidates) == 3
+    np.testing.assert_array_equal(execute_numpy(network, result.selected), np.full((4, 16), 8))

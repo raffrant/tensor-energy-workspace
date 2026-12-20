@@ -54,7 +54,7 @@ def test_synthetic_end_to_end_exports_loadable_profile_and_raw_data(tmp_path: Pa
     assert raw["synthetic"] is True
     assert raw["held_out_validation"]["held_out_samples"] > 0
     assert raw["held_out_validation"]["mean_absolute_error_joules"] > 0
-    assert 0 < raw["held_out_validation"]["mean_energy_regret"] < 0.01
+    assert raw["held_out_validation"]["mean_energy_regret"] == pytest.approx(0.0)
     persisted = json.loads(raw_path.read_text())
     assert persisted["schema_name"] == RAW_SCHEMA
     assert {row["split"] for row in persisted["measurements"]} == {"calibration", "held-out"}
@@ -72,3 +72,25 @@ def test_validation_and_regret(tmp_path):
     _, raw = calibrate(output=tmp_path/"p", raw_output=tmp_path/"r", synthetic=True, expanded=True)
     assert len({r["workload"] for r in raw["measurements"]}) == 32
     assert all(r["correctness_valid"] for r in raw["measurements"])
+
+
+def test_controlled_order_selection():
+    from .tune_orders import select
+    rounds = [dict(default=1, **{"repeat-default": 1.01, "alternative": 0.8}) for _ in range(3)]
+    assert select(rounds)["chosen"] == "alternative"
+    rounds[1]["alternative"] = 0.97
+    assert select(rounds)["chosen"] == "default"
+    rounds[1]["alternative"] = 0.8
+    rounds[2]["repeat-default"] = 1.4
+    assert select(rounds)["chosen"] == "default"
+    with pytest.raises(ValueError):
+        select(rounds[:2])
+
+
+def test_plan_search_is_distinct_and_has_one_default_and_one_choice(tmp_path):
+    _, raw = calibrate(output=tmp_path/"p", raw_output=tmp_path/"r", synthetic=True)
+    for name in {r["workload"] for r in raw["measurements"]}:
+        rows = [r for r in raw["measurements"] if r["workload"] == name]
+        assert len({r["plan_order"] for r in rows}) == len(rows) >= 2
+        assert sum(r["planner_selected"] for r in rows) == 1
+        assert sum(r["default_selected"] for r in rows) == 1

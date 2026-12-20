@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import itertools
 import json
@@ -51,6 +51,8 @@ class RawPlanMeasurement:
     measured_execution_seconds: float = 0.0
     validation_seconds: float = 0.0
     relative_frobenius_error: float | None = None
+    planner_selected: bool = False
+    default_selected: bool = False
 
 
 def reference64(network, plan, execute):
@@ -178,7 +180,9 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
                 "relative_error": absolute / row.energy_per_contraction_joules,
             })
         measured_best = min(group, key=lambda row: (row.energy_per_contraction_joules, row.plan_name))
-        predicted_best = min(group, key=lambda row: (
+        default = next((row for row in group if row.default_selected), None)
+        deployed = next((row for row in group if row.planner_selected), None)
+        predicted_best = deployed or min(group, key=lambda row: (
             float(np.dot(coefficients, (row.total_flops, row.bytes_moved, row.step_count))), row.plan_name,
         ))
         # Heuristic candidates can have different names but the same actual
@@ -192,6 +196,10 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
             "predicted_lowest_energy_plan": predicted_best.plan_name,
             "predicted_lowest_energy_plan_order": predicted_best.plan_order,
             "agreement": agrees,
+            "distinct_orders": len({r.plan_order for r in group}),
+            "default_plan": default.plan_name if default else None,
+            "saved_vs_default_joules": (default.energy_per_contraction_joules -
+                                        predicted_best.energy_per_contraction_joules) if default else None,
             "energy_regret": predicted_best.energy_per_contraction_joules / measured_best.energy_per_contraction_joules - 1,
         })
     return {
@@ -206,13 +214,36 @@ def validate_held_out(rows: list[RawPlanMeasurement], coefficients: np.ndarray) 
     }
 
 
-def _synthetic_measurements(split: str, workloads, backend: str, dtype: str) -> list[RawPlanMeasurement]:
+def _order(plan):
+    return tuple((step.left, step.right) for step in plan.steps)
+
+
+def _shortlist(network, dtype, coefficients):
+    """Time the deployed choice, ordinary default and a distinct challenger."""
+    _, _, Profile, _, _, _, Constraints, plan = _load_tensorcontract()
+    precision = np.dtype(dtype).itemsize
+    default = plan(network, Constraints(precision_bytes=precision))
+    # Training uses a FLOP-only search prior. Held-out data never enters the fit.
+    weights = (1., 0., 0.) if coefficients is None else coefficients
+    prior = Profile("search", None, "torch", dtype, "search", *map(float, weights),
+                    "2000-01-01T00:00:00+00:00", "candidate generation")
+    search = plan(network, Constraints(precision_bytes=precision, energy_objective=True,
+                                       energy_profile=prior))
+    ordered = sorted(search.candidates, key=lambda p: (p.estimated_energy_joules, p.total_flops))
+    unique = {}
+    for candidate in (default.selected, search.selected, *default.candidates, *ordered):
+        if len(unique) >= 2 and candidate.total_flops > 10 * default.selected.total_flops:
+            continue
+        unique.setdefault(_order(candidate), candidate)
+    return search, list(unique.values())[:3], _order(default.selected)
+
+
+def _synthetic_measurements(split: str, workloads, backend: str, dtype: str, coefficients=None) -> list[RawPlanMeasurement]:
     execute_numpy, _, _, _, _, _, PlanConstraints, plan_contraction = _load_tensorcontract()
     truth = np.asarray((2.0e-10, 7.5e-11, 2.0e-4))
     rows = []
     for workload_index, (name, network) in enumerate(workloads):
-        planning = plan_contraction(network, PlanConstraints(precision_bytes=4))
-        plans = planning.candidates
+        planning, plans, default = _shortlist(network, dtype, coefficients)
         reference = reference64(network, plans[0], execute_numpy)
         for plan_index, plan in enumerate(plans):
             actual = execute_numpy(network, plan)
@@ -227,11 +258,12 @@ def _synthetic_measurements(split: str, workloads, backend: str, dtype: str) -> 
                 plan.peak_elements, len(plan.steps), 1, energy / 70.0, energy, energy,
                 "synthetic-fixture", True, 0, None, error, correct, True,
                 planning.planning_seconds, 0.0, 0.0, 0.0, energy / 70.0, 0.0, relative,
+                _order(plan) == _order(planning.selected), _order(plan) == default,
             ))
     return rows
 
 
-def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_index: int, iterations: int, warmup: int, interval: float, min_duration: float) -> list[RawPlanMeasurement]:
+def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_index: int, iterations: int, warmup: int, interval: float, min_duration: float, coefficients=None, trial=None) -> list[RawPlanMeasurement]:
     execute_numpy, execute_torch, _, _, _, _, PlanConstraints, plan_contraction = _load_tensorcontract()
     import torch
     from .device_match import physical_index
@@ -239,8 +271,7 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
     torch_dtype = getattr(torch, dtype)
     rows = []
     for name, network in workloads:
-        planning = plan_contraction(network, PlanConstraints(precision_bytes=torch.tensor([], dtype=torch_dtype).element_size()))
-        plans = planning.candidates
+        planning, plans, default = _shortlist(network, dtype, coefficients)
         reference = reference64(network, plans[0], execute_numpy)
         preparation_started = time.perf_counter()
         bindings = {
@@ -249,6 +280,10 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
         }
         torch.cuda.synchronize(gpu_index)
         preparation_seconds = time.perf_counter() - preparation_started
+        if trial is not None:
+            plans.append(replace(plans[0], name="repeat-default"))
+            if trial % 2:
+                plans.reverse()
         for plan in plans:
             operation = lambda plan=plan: execute_torch(network, plan, bindings)
             compilation_started = time.perf_counter()
@@ -262,18 +297,25 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
             warmup_seconds = time.perf_counter() - warmup_started
             measured_iterations = iterations
             if measured_iterations == 0:
-                pilot_iterations = 5
-                started = time.perf_counter()
-                for _ in range(pilot_iterations):
-                    operation()
-                torch.cuda.synchronize(gpu_index)
-                per_iteration = (time.perf_counter() - started) / pilot_iterations
-                measured_iterations = max(1, int(np.ceil(min_duration / max(per_iteration, 1e-9))))
+                measured_iterations = 128
 
             def execute_repeatedly():
                 result = None
-                for _ in range(measured_iterations):
-                    result = operation()
+                nonlocal measured_iterations
+                started = time.perf_counter()
+                done = 0
+                while True:
+                    for _ in range(min(128, measured_iterations - done)):
+                        result = operation()
+                        done += 1
+                    if not iterations:
+                        torch.cuda.synchronize(gpu_index)
+                        if time.perf_counter() - started >= min_duration:
+                            measured_iterations = done
+                            break
+                        measured_iterations = done + 128
+                    elif done == iterations:
+                        break
                 return result
 
             measured = measure_execution(
@@ -298,6 +340,7 @@ def _real_measurements(split: str, workloads, backend: str, dtype: str, gpu_inde
                 planning.planning_seconds, preparation_seconds,
                 compilation_seconds, warmup_seconds,
                 measured.measurement.duration_s, validation_seconds, relative,
+                _order(plan) == _order(planning.selected), _order(plan) == default,
             ))
     return rows
 
@@ -308,14 +351,16 @@ def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: 
     generated_at = datetime.now(timezone.utc).isoformat()
     if synthetic:
         training = _synthetic_measurements("calibration", representative_workloads(), backend, dtype)
-        held_out = _synthetic_measurements("held-out", validation, backend, dtype)
+        coefficients, training_quality = fit_nonnegative_coefficients(training)
+        held_out = _synthetic_measurements("held-out", validation, backend, dtype, coefficients)
         device_name, device_uuid, method = "SYNTHETIC TEST DEVICE", None, "synthetic-fixture"
     else:
         import torch
         if not torch.cuda.is_available():
             raise RuntimeError("compatible NVIDIA CUDA hardware is unavailable; use --synthetic only for workflow testing")
         training = _real_measurements("calibration", representative_workloads(), backend, dtype, gpu_index, iterations, warmup, interval, min_duration)
-        held_out = _real_measurements("held-out", validation, backend, dtype, gpu_index, iterations, warmup, interval, min_duration)
+        coefficients, training_quality = fit_nonnegative_coefficients(training)
+        held_out = _real_measurements("held-out", validation, backend, dtype, gpu_index, iterations, warmup, interval, min_duration, coefficients)
         from .device_match import physical_index
         identity = nv.identify(physical_index(torch.cuda.get_device_properties(gpu_index).uuid))
         device_name, device_uuid = identity["name"], identity["uuid"]
@@ -331,14 +376,13 @@ def calibrate(*, output: Path, raw_output: Path, backend: str = "torch", dtype: 
                 "calibration requires every candidate plan to have valid energy and "
                 f"correct output; invalid: {', '.join(invalid)}"
             )
-    coefficients, training_quality = fit_nonnegative_coefficients(training)
     held_out_quality = validate_held_out(held_out, coefficients)
     profile = EnergyProfile(
         device_name=device_name, device_uuid=device_uuid, backend=backend, dtype=dtype,
         measurement_method=method, joules_per_flop=float(coefficients[0]),
         joules_per_byte_moved=float(coefficients[1]), joules_per_launch=float(coefficients[2]),
         calibration_timestamp=generated_at,
-        workload="three-factor tensor-contraction plan calibration",
+        workload="three to five factor tensor contraction calibration",
         provenance={"producer": "gpu-watt-watcher", "synthetic": synthetic},
         quality={
             **training_quality,
