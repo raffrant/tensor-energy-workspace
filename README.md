@@ -408,3 +408,27 @@ Pass the GPU UUID, architecture, baseline name and desired count. The
 shortlist preserves the baseline and prioritizes challengers for direct
 measurement. It rejects missing model features and unfamiliar devices.
 Confirm the result under the intended load before changing execution.
+
+## Execute a verified order on CUDA
+
+Install this checkout's `tensorcontract` package in the Python environment
+used by the standalone GPU Watt Watcher. From the standalone repository
+root, with the combined counter report and Nsight Compute available, run
+
+```bash
+python -m gpu_energy_audit.network --profile runs/combined.json --out runs/chain --calls 1000000
+python -m gpu_energy_audit.network --reuse --out runs/chain
+```
+
+The example assumes one million future calls on fixed operands. It compares
+the supplied left-to-right order with a model-selected alternative.
+For real workloads call `gpu_energy_audit.network.optimize_network` with
+a fully bound float32 TensorNetwork and an optional explicit pair order.
+The returned `PreparedOrder` owns its GPU input snapshot. Call it repeatedly
+without uploading the arrays again. The search applies to dense, unsliced
+networks. Check measured results and overhead in `decision.json`.
+
+`reload_network` reconstructs a plan on matching hardware and a matching
+network structure. It checks the current numerical result against FP64.
+The earlier energy measurements apply to the original workload. Retune
+when values, precision, system load or power settings change materially.

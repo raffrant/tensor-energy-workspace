@@ -481,7 +481,7 @@ def _energy_beam(network, constraints):
                 updated = state.copy()
                 del updated[a], updated[b]
                 updated[step.output] = step.output_indices
-                choices.append((cost + step.estimated_energy_joules,
+                choices.append((cost + (step.flops if step.estimated_energy_joules is None else step.estimated_energy_joules),
                                 max(peak, step.output_elements), updated, steps + [step]))
         beam = sorted(choices, key=lambda x: x[:2])[:constraints.beam_width]
     for i, (_, peak, _, steps) in enumerate(beam):
