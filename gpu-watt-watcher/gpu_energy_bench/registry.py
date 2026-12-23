@@ -93,7 +93,7 @@ def evaluate(spec: TestSpec, metrics: dict[str, float]) -> tuple[bool, list[Chec
         if raw is None:
             # An unavailable energy result must never silently satisfy an
             # energy threshold.
-            if metric_key.startswith("energy_"):
+            if metric_key.startswith("energy_") or metric_key in ("max_temp_c", "avg_power_w"):
                 checks.append(CheckResult(name=thr_key, passed=False,
                                           actual=float("nan"),
                                           threshold=threshold, op=op))

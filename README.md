@@ -488,3 +488,50 @@ TensorContract requires a single measurement method across calibration
 and validation. A successful meter check verifies execution, numerical
 accuracy and coverage. Inspect the reported disagreement before interpreting
 absolute joules or comparing energy across APIs.
+
+## Reference measurement for a laptop or cluster pilot
+
+From gpu-watt-watcher, reserve one GPU for the full run. Set CUDA_VISIBLE_DEVICES
+through the scheduler as usual. The polling study and benchmark CLI match the
+visible CUDA device to an NVML board by UUID. Process visibility can be
+restricted, so confirm exclusive allocation separately. Do not assign shared
+board energy to one tenant. The CLI run command isolates cumulative readings
+from the sampler. With isolation, the temperature field covers readings at
+the boundaries only and cannot establish the peak during execution.
+Missing power peaks and utilization are left unavailable.
+
+Start an independent synchronized power logger before collecting the study
+and stop it after the last window. Use a meter covering the same electrical
+boundary as the GPU. An outlet or chassis meter can support a separate total
+system comparison. It cannot validate board-only accuracy.
+
+```bash
+python -m gpu_energy_bench.polling_study runs/polling --gpu 0
+python -m gpu_energy_bench.polling_study runs/polling --report-only
+python -m gpu_energy_bench.reference_meter runs/polling/study.json board.csv \
+  --meter-id DEVICE-ID --uncertainty-pct 1 --sync-ms 5 --max-gap-ms 20 > comparison.json
+```
+
+Use the actual meter calibration uncertainty, clock alignment bound and
+acceptable sample gap. Numbers in this example are illustrative. Supply
+a CSV with header `utc_ns,watts,gpu_uuid,scope`. Each row contains an integer
+Unix timestamp in nanoseconds, instantaneous power in watts, the exact
+UUID in study.json and the literal `gpu_board`. Retain the original logs
+and calibration record. The report uses piecewise linear interpolation
+and rejects gaps and missing edges. The envelope accounts for the specified
+fractional uncertainty and possible shifts of either window boundary.
+It does not cover unobserved transients or aliasing. Bias is relative to
+the external trace. The tool does not fit corrections or certify a device.
+
+The four measurement modes are diagnostic. Each uses 3,200 products of
+2048 × 2048 resident FP16 matrices per window with an FP64 reference.
+They compare isolated cumulative energy, a power-only query every 50 ms
+and full snapshots with 50 or 200 ms waits. Actual periods include query
+time. Four blocks balance order and position. Review each method separately.
+A changed counter under polling can signal interference, workload variation
+or a driver issue. Independent evidence is required to distinguish them.
+
+The live benchmark runner uses sampled energy only when collecting charts.
+Short live runs may have no valid energy result. Use longer workloads for
+sampling. The CLI run command requests isolated energy instead. Keep
+results from the two methods separate.

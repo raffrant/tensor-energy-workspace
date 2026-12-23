@@ -189,3 +189,40 @@ def test_meter_report_rechecks_saved_power():
     record["energy_j"] = 99.
     with pytest.raises(ValueError, match="integrated energy"):
         check_trace(record)
+
+
+def test_cpu_smoke_never_reads_board_and_missing_temperature_fails(monkeypatch):
+    import pytest
+    pytest.importorskip("torch")
+    from . import runner
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("should not read GPU energy for a CPU run")
+
+    monkeypatch.setattr(runner, "measure_execution", unexpected)
+    metrics, _ = runner.run("matmul", dict(size=16, repetitions=2), device="cpu")
+    assert metrics.energy_j is None and metrics.avg_power_w is None
+    assert metrics.max_temp_c is None
+    passed, _ = evaluate(RegistryTestSpec("example", "matmul", thresholds={"max_temp_c": 80}),
+                         vars(metrics))
+    assert not passed
+
+
+def test_live_runner_uses_sampled_energy_only(monkeypatch):
+    from . import runner
+
+    class EndCheck(Exception):
+        pass
+
+    def check(execute, sync, **kwargs):
+        assert kwargs["total_energy_reader"](0) is None
+        raise EndCheck
+
+    def kernel(device, _measure):
+        _measure(lambda: None, lambda: None)
+
+    import pytest
+    monkeypatch.setattr(runner.kernels, "get", lambda _: kernel)
+    monkeypatch.setattr(runner, "measure_execution", check)
+    with pytest.raises(EndCheck):
+        runner.run("example", {}, device="cuda")

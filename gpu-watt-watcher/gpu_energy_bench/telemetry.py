@@ -29,7 +29,8 @@ class TelemetrySample:
 class TelemetrySampler:
     """Polls NVML at a fixed interval on a background thread."""
 
-    def __init__(self, index: int = 0, interval_s: float = 0.1):
+    def __init__(self, index: int = 0, interval_s: float = 0.1, *, power_only: bool = False):
+        self.power_only = power_only
         self.index = index
         self.interval_s = interval_s
         self._stop = threading.Event()
@@ -42,6 +43,11 @@ class TelemetrySampler:
         while not self._stop.is_set():
             t = time.perf_counter() - self._t0
             try:
+                if self.power_only:
+                    watts = nv.pynvml.nvmlDeviceGetPowerUsage(nv.get_handle(self.index)) / 1000.
+                    self.samples.append(TelemetrySample(t, watts, 0., 0., 0., 0., 0.))
+                    self._stop.wait(self.interval_s)
+                    continue
                 s = nv.snapshot(self.index)
                 self.samples.append(TelemetrySample(
                     t=t,

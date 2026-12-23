@@ -37,15 +37,18 @@ def _flatten(row: dict[str, Any]) -> dict[str, Any]:
 
 def _recommend(rows: list[dict[str, Any]]) -> list[str]:
     advice: list[str] = []
-    valid = [r for r in rows if r.get("energy_measurement_valid")]
+    valid = [r for r in rows if r.get("energy_measurement_valid") and r.get("passed")
+             and (r.get("energy_per_gflop") or 0) > 0]
     if not valid:
         return ["Energy results are invalid: use a longer workload or a shorter telemetry interval."]
+    if len({(r["kernel"], r["extra"]["measurement_method"]) for r in valid}) > 1:
+        return ["Compare results within one kernel and measurement method at a time."]
     best = min(valid, key=lambda r: r.get("energy_per_gflop") or float("inf"))
     advice.append(
         f"Lowest measured compute energy: {best['name']} at "
         f"{best['energy_per_gflop']:.6g} J/GFLOP."
     )
-    if best.get("avg_util_gpu", 0) < 70:
+    if best.get("avg_util_gpu") is not None and best["avg_util_gpu"] < 70:
         advice.append("GPU utilization is below 70%; increase batch/problem size or fuse work.")
     advice.append(
         "Compare FP32/FP16/BF16 at equal numerical-quality requirements, then run a power-cap "
@@ -63,6 +66,12 @@ def suite(args: argparse.Namespace) -> int:
             "Use --device cpu only as a functional smoke test; it cannot measure GPU energy."
         )
 
+    board = args.gpu
+    if args.device.startswith("cuda"):
+        from .device_match import physical_index
+        ordinal = torch.device(args.device).index
+        torch.cuda.set_device(args.gpu if ordinal is None else ordinal)
+        board = physical_index(torch.cuda.get_device_properties(torch.cuda.current_device()).uuid)
     specs = load_tests(args.config)
     selected = [spec for spec in specs if not args.tests or spec.name in args.tests]
     if not selected:
@@ -77,7 +86,7 @@ def suite(args: argparse.Namespace) -> int:
     for spec in selected:
         metrics, sampler = run(
             spec.kernel, spec.params, device=args.device,
-            sample_interval_s=args.interval, gpu_index=args.gpu,
+            sample_interval_s=args.interval, gpu_index=board, isolated=True,
         )
         passed, checks = evaluate(spec, metrics.__dict__)
         row = {
@@ -108,12 +117,12 @@ def suite(args: argparse.Namespace) -> int:
     report = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "measurement_scope": {
-            "power": "NVML board power sampled during steady-state execution",
-            "energy": "NVML cumulative board energy; trapezoidal sampled-power fallback",
+            "power": "Average board watts from joules divided by elapsed time. Peak readings require samples.",
+            "energy": "Isolated NVML cumulative board energy with sampled-power fallback",
             "flops": "algorithmic operation count; not a hardware counter",
             "entropy": "Shannon entropy of a bounded output byte sample; not thermodynamic entropy",
         },
-        "hardware": inventory(args.gpu),
+        "hardware": inventory(board),
         "results": rows,
         "recommendations": _recommend(rows),
     }

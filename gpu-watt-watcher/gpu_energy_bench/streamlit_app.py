@@ -203,8 +203,8 @@ with tab_info:
             qm1, qm2, qm3, qm4 = st.columns(4)
             qm1.metric("GFLOPs/s", f"{metrics.gflops_per_s:,.1f}")
             qm2.metric("Energy (J)", f"{metrics.energy_j:,.2f}" if metrics.energy_j is not None else "Unavailable")
-            qm3.metric("Avg power (W)", f"{metrics.avg_power_w:,.1f}")
-            qm4.metric("Max temp (°C)", f"{metrics.max_temp_c:.1f}")
+            qm3.metric("Avg power (W)", f"{metrics.avg_power_w:,.1f}" if metrics.avg_power_w is not None else "Unavailable")
+            qm4.metric("Max temp (°C)", f"{metrics.max_temp_c:.1f}" if metrics.max_temp_c is not None else "Unavailable")
             _stash_last_run(
                 f"quick test GPU#{gpu_index} size={q_size} dtype={q_dtype}",
                 metrics, sampler,
@@ -268,12 +268,12 @@ with tab_bench:
         m1.metric("GFLOPs/s", f"{metrics.gflops_per_s:,.1f}")
         m2.metric("Energy (J)", f"{metrics.energy_j:,.2f}" if metrics.energy_j is not None else "Unavailable")
         m3.metric("Energy/GFLOP (J)", f"{metrics.energy_per_gflop:,.4f}" if metrics.energy_per_gflop is not None else "Unavailable")
-        m4.metric("Avg power (W)", f"{metrics.avg_power_w:,.1f}")
+        m4.metric("Avg power (W)", f"{metrics.avg_power_w:,.1f}" if metrics.avg_power_w is not None else "Unavailable")
 
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Max power (W)", f"{metrics.max_power_w:,.1f}")
-        m2.metric("Max temp (°C)", f"{metrics.max_temp_c:.1f}")
-        m3.metric("Avg util (%)", f"{metrics.avg_util_gpu:.1f}")
+        m1.metric("Max power (W)", f"{metrics.max_power_w:,.1f}" if metrics.max_power_w is not None else "Unavailable")
+        m2.metric("Max temp (°C)", f"{metrics.max_temp_c:.1f}" if metrics.max_temp_c is not None else "Unavailable")
+        m3.metric("Avg util (%)", f"{metrics.avg_util_gpu:.1f}" if metrics.avg_util_gpu is not None else "Unavailable")
         m4.metric("Total GFLOPs", f"{metrics.total_gflops:,.1f}")
 
         gpu_snap = nv.snapshot(gpu_index) if n_devices else None
@@ -418,8 +418,8 @@ with tab_tests:
                 f"J/{wu}": round(metrics.energy_per_work_unit, 6) if metrics.energy_per_work_unit is not None else None,
                 "gflops/s": round(metrics.gflops_per_s, 1),
                 "energy (J)": round(metrics.energy_j, 2) if metrics.energy_j is not None else None,
-                "avg power (W)": round(metrics.avg_power_w, 1),
-                "max temp (°C)": round(metrics.max_temp_c, 1),
+                "avg power (W)": round(metrics.avg_power_w, 1) if metrics.avg_power_w is not None else None,
+                "max temp (°C)": round(metrics.max_temp_c, 1) if metrics.max_temp_c is not None else None,
                 "elapsed (s)": round(metrics.elapsed_s, 3),
                 "p95 latency (ms)": (round(metrics.latency_p95_ms, 2)
                                      if metrics.latency_p95_ms else None),

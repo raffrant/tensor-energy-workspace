@@ -7,10 +7,11 @@ consistent shape so the test registry can evaluate thresholds uniformly.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import kernels
+from . import kernels, nvml_utils as nv
 from .telemetry import TelemetrySampler
 from .measurement import EnergyMeasurement, measure_execution
 from .information_metrics import tensor_information
@@ -25,10 +26,10 @@ class RunMetrics:
     total_gflops: float
     energy_j: Optional[float]
     energy_per_gflop: Optional[float]
-    avg_power_w: float
-    max_power_w: float
-    max_temp_c: float
-    avg_util_gpu: float
+    avg_power_w: Optional[float]
+    max_power_w: Optional[float]
+    max_temp_c: Optional[float]
+    avg_util_gpu: Optional[float]
     repetitions: int
     # ---- useful-work accounting -----------------------------------------
     workload_type: str = "microbenchmark"
@@ -50,16 +51,38 @@ class RunMetrics:
 
 
 def run(kernel_name: str, params: dict[str, Any], device: str = "cuda",
-        sample_interval_s: float = 0.1, gpu_index: int = 0) -> tuple[RunMetrics, TelemetrySampler]:
+        sample_interval_s: float = 0.1, gpu_index: int = 0, *, isolated: bool = False) -> tuple[RunMetrics, TelemetrySampler]:
     fn = kernels.get(kernel_name)
 
     captured: list[tuple[EnergyMeasurement, TelemetrySampler]] = []
 
+    temperatures = []
+
+    def boundary_temperature():
+        if isolated:
+            value = nv._safe(lambda: nv.pynvml.nvmlDeviceGetTemperature(
+                nv.get_handle(gpu_index), nv.pynvml.NVML_TEMPERATURE_GPU))
+            if value is not None and value > 0:
+                temperatures.append(value)
+
     def measure(operation, synchronize):
+        if not device.startswith("cuda"):
+            synchronize()
+            start = time.perf_counter()
+            value = operation()
+            synchronize()
+            duration = time.perf_counter()-start
+            captured.append((EnergyMeasurement(None, "unavailable", False, duration, 0,
+                                               "non-CUDA execution"), TelemetrySampler()))
+            return value, duration
+        boundary_temperature()
         measured = measure_execution(
             operation, synchronize, gpu_index=gpu_index,
-            sample_interval_s=sample_interval_s,
+            sample_interval_s=sample_interval_s, isolate_counter=isolated,
+            # Live charts require polling. Never pair them with a cumulative delta.
+            total_energy_reader=nv.total_energy_joules if isolated else (lambda _: None),
         )
+        boundary_temperature()
         captured.append((measured.measurement, measured.sampler))
         return measured.value, measured.measurement.duration_s
 
@@ -79,6 +102,7 @@ def run(kernel_name: str, params: dict[str, Any], device: str = "cuda",
     energy_per_gflop = (energy_j / total_gflops) if energy_j is not None and total_gflops > 0 else None
     energy_per_work_unit = (energy_j / result.work_amount) if energy_j is not None and result.work_amount > 0 else None
 
+    sampled_temps = [s.temp_c for s in sampler.samples if s.temp_c > 0]
     metrics = RunMetrics(
         kernel=kernel_name,
         params=params,
@@ -87,10 +111,10 @@ def run(kernel_name: str, params: dict[str, Any], device: str = "cuda",
         total_gflops=total_gflops,
         energy_j=energy_j,
         energy_per_gflop=energy_per_gflop,
-        avg_power_w=sampler.avg_power_w(),
-        max_power_w=sampler.max_power_w(),
-        max_temp_c=sampler.max_temp_c(),
-        avg_util_gpu=sampler.avg_util_gpu(),
+        avg_power_w=(energy_j/measurement.duration_s if energy_j is not None else None),
+        max_power_w=sampler.max_power_w() if sampler.samples else None,
+        max_temp_c=max(temperatures+sampled_temps, default=None),
+        avg_util_gpu=sampler.avg_util_gpu() if sampler.samples else None,
         repetitions=result.repetitions,
         workload_type=result.workload_type,
         work_unit=result.work_unit,
@@ -104,10 +128,14 @@ def run(kernel_name: str, params: dict[str, Any], device: str = "cuda",
     )
     metrics.extra.update({
         "measurement_method": measurement.method,
+        "isolated_counter_requested": isolated,
+        "temperature_coverage": ("sampled" if sampled_temps else
+                                 "boundaries_only" if temperatures else "unavailable"),
         "energy_measurement_valid": measurement.valid,
         "measurement_duration_s": measurement.duration_s,
         "measurement_sample_count": measurement.sample_count,
-        "measurement_fallback_reason": measurement.fallback_reason,
+        "measurement_fallback_reason": (measurement.fallback_reason if isolated or not device.startswith("cuda")
+                                        else "live telemetry uses sampled power only"),
         "measurement_phases": ["prepare", "compile", "warmup", "execute", "validate"],
         "telemetry_samples": len(sampler.samples),
         "telemetry_span_s": sampler.samples[-1].t - sampler.samples[0].t
