@@ -535,3 +535,16 @@ The live benchmark runner uses sampled energy only when collecting charts.
 Short live runs may have no valid energy result. Use longer workloads for
 sampling. The CLI run command requests isolated energy instead. Keep
 results from the two methods separate.
+
+### Validate paired workload savings with a board meter
+
+The reference_meter command also accepts the standalone watcher's
+workloads.json in place of study.json. Record the board trace during the
+original run. Each comparison normalizes measured and reference energy
+by the actual number of calls in each window. For ABBA and BAAB groups,
+reference_floor compares the largest upper estimate for B with the
+smallest lower estimate for A. A positive value means that the difference
+survives the supplied uncertainty assumptions for that block. Check every
+block, the timing and power states in workload_report, and the meter
+calibration record before using any result. A sustained throttle signal
+disqualifies an optimization even if both meters agree.

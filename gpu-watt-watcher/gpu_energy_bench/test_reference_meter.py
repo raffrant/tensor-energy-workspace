@@ -36,3 +36,24 @@ def test_bias_and_sync_envelope():
     rows[0]["seconds"] = 2.
     with pytest.raises(ValueError, match="clock"):
         score()
+
+
+def test_external_savings_use_call_counts_and_uncertainty():
+    rows = [dict(block=0, mode="attention/"+v, start_ns=(i+1)*10**9, end_ns=(i+2)*10**9,
+                 sampled_j=100., error=.0002, seconds=1., calls=10 if v == "A" else 20)
+            for i, v in enumerate("BAAB")]
+    cases = dict(attention={}, chain={}, stencil={})
+    rows = [dict(r, mode=name+"/"+r["mode"][-1], block=i%4,
+                 start_ns=r["start_ns"]+i*4*10**9, end_ns=r["end_ns"]+i*4*10**9)
+            for i, name in enumerate(list(cases)*4) for r in rows]
+    study = dict(schema="paired-workloads-v1", gpu_uuid="a", scope="gpu_board", complete=True,
+                 machine=dict(gpu_uuid="a"), cases=cases, method="settled-trapezoid-v2", rows=rows)
+    trace = ([i*10**8 for i in range(501)], [100.]*501)
+    def score():
+        return compare(study, trace, meter_id="fixture", uncertainty_pct=10., sync_ms=0, max_gap_ms=100)
+    pair = score()["pairs"][0]
+    assert pair["observed_floor"] == .5
+    assert pair["reference_floor"] == pytest.approx(1-55/90)
+    rows.pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        score()
