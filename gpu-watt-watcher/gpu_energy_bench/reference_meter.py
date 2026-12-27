@@ -2,6 +2,7 @@
 import argparse
 from bisect import bisect_right
 import csv
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -126,6 +127,14 @@ if __name__ == "__main__":
     for name in ("uncertainty-pct", "sync-ms", "max-gap-ms"):
         parser.add_argument("--"+name, type=float, required=True)
     args = vars(parser.parse_args())
-    data = json.loads(args.pop("study").read_text())
-    trace = read_trace(args.pop("trace"), data["gpu_uuid"])
-    print(json.dumps(compare(data, trace, **args), indent=2, allow_nan=False))
+    raw = args.pop("study").read_bytes()
+    data = json.loads(raw)
+    path = args.pop("trace")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    trace = read_trace(path, data["gpu_uuid"])
+    if digest != hashlib.sha256(path.read_bytes()).hexdigest():
+        parser.error("reference changed while reading")
+    result = compare(data, trace, **args)
+    result.update(schema="board-comparison-v1", study_sha256=hashlib.sha256(raw).hexdigest(),
+                  trace_sha256=digest)
+    print(json.dumps(result, indent=2, allow_nan=False))

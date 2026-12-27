@@ -548,3 +548,15 @@ survives the supplied uncertainty assumptions for that block. Check every
 block, the timing and power states in workload_report, and the meter
 calibration record before using any result. A sustained throttle signal
 disqualifies an optimization even if both meters agree.
+
+### Bind the independent meter report to a capture
+
+Run reference_meter against the closed logger CSV and save its standard
+output as reference.json in the same folder as workloads.json. The CLI
+embeds SHA-256 digests of the exact study and CSV bytes. Preserve the
+original files unchanged. The standalone gpu_energy_audit.qualification
+command checks this binding and holds out blocks 2 and 3 when testing a
+per-board correction. Keep the meter certificate and raw synchronized
+log available for independent review. The acceptance limit must be
+chosen before the measurements. The tool has no way to authenticate
+a meter from a CSV alone.
