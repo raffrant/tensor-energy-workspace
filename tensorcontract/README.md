@@ -508,3 +508,35 @@ be treated as proof that a construction is a valid quantum code.
 3. Expand the rewrite system and beam-search planner, then add `opt_einsum` and
    optional `cotengra`/cuTensorNet adapters plus representative benchmarks.
 # tensorcontract
+
+### Cache-aware partitioning of independent FP32 chains
+
+`tensorcontract.cache_partition` consumes the GPU Watt Watcher
+`cache-model-v1` or `partition-policy-v1` JSON formats. The module
+only imports PyTorch when binding an executor.
+
+```python
+from tensorcontract.cache_partition import propose, bind
+
+plan = propose(model, x.numel(), steps=8)
+run = bind(plan, x, weight, bias)
+output = run()
+```
+
+This example explicitly experiments with the proposed tiling. For
+measurement-gated execution use `select` with the exported policy and
+matching device context, or the watcher's `partition_report.prepare`.
+Unknown state or untested dimensions retain whole execution.
+
+Each step computes elementwise `bias + weight * previous`, starting
+with x. Inputs must be equal-shape contiguous FP32 inference tensors
+on one device. The shape is preserved. Keep input storage bound and
+unchanged during a call. Output storage is reused across calls.
+
+The budget is the smallest fitted midpoint minus two transition widths
+across pooled and state-specific curves, capped at L2 capacity. The
+planner divides that budget by four FP32 buffers and balances tiles on
+256-element boundaries. The last slice may be shorter. This is a
+working-set heuristic for independent elements. Cross-tile reductions,
+matrix contractions, autograd and out-of-core transfers are outside
+this executor's scope.
