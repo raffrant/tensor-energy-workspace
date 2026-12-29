@@ -595,3 +595,32 @@ tensor and unique open labels are required. The prefix _t is reserved.
 Preserve the bound tensor storage, shape, dtype and device. Updates in
 place are visible on the next call. The same output buffer is overwritten
 by subsequent calls. Clone any result that must survive.
+
+### Joint energy-aware contraction compilation
+
+`tensorcontract.joint` builds executable PyTorch programs for dense inference.
+Use a calibrated cache model and SM counts that the CUDA runner has verified.
+
+```python
+from tensorcontract.joint import candidates, workspace_bytes
+
+space = list(candidates(net, model, sms=[24, 16, 8]))
+for candidate in space:
+    print(candidate.spec(), workspace_bytes(candidate))
+```
+
+The first plan uses the planner's FP32 tree, whole tensors and all available SMs.
+The search combines planner trees, both chain folds and optional `extra_orders`
+with aligned tile widths along one output axis at a time, FP32, TF32 or FP16,
+and a choice of full intermediate buffers or reusable tile buffers on the GPU.
+The cache estimate guides the search. It cannot guarantee L2 residency.
+The workspace estimate includes explicit output and conversion buffers and excludes
+caller inputs, vendor scratch and temporary einsum results.
+
+`bind(candidate, operands)` lowers a fixed plan to matrix products, batched products
+and pairwise einsums. It hoists tile-independent operations and returns a callable
+that overwrites its output on each invocation. Supply contiguous FP32 tensors
+without gradients, keyed by node name. FP16 conversion runs on every invocation.
+The low-level caller controls TF32 mode and the CUDA stream for the requested
+SM allocation. For measured selection and deployment use GPU Watt Watcher's
+`gpu_energy_audit.joint.tune` and `joint_runtime.CompiledContraction`.
