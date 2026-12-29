@@ -170,3 +170,31 @@ def bind(candidate, operands):
             result.copy_(dest)
         return result
     return run
+
+
+def energy_features(candidate, total_sms, l2_bytes):
+    """Dimensionless plan descriptors independent of node names and device IDs."""
+    from math import log2
+    p = candidate.schedule
+    dims, inputs, output = p.signature
+    dims, labels = dict(dims), dict(inputs)
+    size = lambda ids: prod(dims[i] for i in ids)
+    half = candidate.precision == "fp16"
+    work = traffic = launches = 0
+    for step in p.steps:
+        a, b = labels[step.left], labels[step.right]
+        z = step.output_indices
+        labels[step.output] = z
+        repeat = p.tiles if p.axis in z else 1
+        launches += repeat
+        work += 2*size(set(a+b))
+        traffic += (2 if half else 4)*sum(
+            size(ids)*(1 if p.axis in ids else repeat) for ids in (a, b, z))
+    casts = 6*(sum(size(ids) for _, ids in inputs)+size(output)) if half else 0
+    traffic += casts
+    return dict(log_intensity=log2(1+work/traffic),
+                log_traffic=log2(1+traffic/l2_bytes),
+                log_workspace=log2(1+workspace_bytes(candidate)/l2_bytes),
+                log_launches=log2(launches), cast_fraction=casts/traffic,
+                sm_fraction=candidate.sms/total_sms, tile=float(candidate.placement == "tile"),
+                tf32=float(candidate.precision == "tf32"), fp16=float(half))

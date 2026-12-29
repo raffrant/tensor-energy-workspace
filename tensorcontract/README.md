@@ -624,3 +624,10 @@ without gradients, keyed by node name. FP16 conversion runs on every invocation.
 The low-level caller controls TF32 mode and the CUDA stream for the requested
 SM allocation. For measured selection and deployment use GPU Watt Watcher's
 `gpu_energy_audit.joint.tune` and `joint_runtime.CompiledContraction`.
+
+For transfer between tensor sizes, `energy_features(candidate, total_sms, l2_bytes)`
+returns name-independent descriptors of arithmetic intensity, logical traffic,
+launches, workspace, conversion, placement, precision and SM fraction. They
+describe a schedule, without measuring cache hits or physical DRAM traffic.
+GPU Watt Watcher's `gpu_energy_audit.transfer` combines these descriptors with
+local timing pilots and prior energy studies to reduce the measurement budget.

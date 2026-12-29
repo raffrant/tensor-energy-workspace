@@ -51,3 +51,14 @@ def test_workspace_and_bad_bindings():
     assert workspace_bytes(c) < workspace_bytes(stage)
     with pytest.raises(ValueError):
         bind(c, {**xs, "0": xs["0"].double()})
+
+
+def test_features_capture_plan_changes():
+    from tensorcontract.joint import energy_features
+    net, _ = build("mk,kl,ln->mn", dict(m=131, k=17, l=13, n=15))
+    space = list(candidates(net, MODEL, [24, 8]))
+    rows = [energy_features(c, 24, 16384) for c in space]
+    assert {r["sm_fraction"] for r in rows} == {1, 1/3}
+    assert all((r["cast_fraction"] > 0) == (c.precision == "fp16")
+               for c, r in zip(space, rows))
+    assert max(r["log_launches"] for r in rows) > rows[0]["log_launches"]
