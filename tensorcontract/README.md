@@ -540,3 +540,58 @@ planner divides that budget by four FP32 buffers and balances tiles on
 working-set heuristic for independent elements. Cross-tile reductions,
 matrix contractions, autograd and out-of-core transfers are outside
 this executor's scope.
+
+### Cache-aware dense contractions and matrix products
+
+Use `tensorcontract.partition_contraction` with resident, equal-device,
+contiguous FP32 inference tensors. PyTorch remains optional until binding.
+For a matrix product or equal-batch product, use this example with
+`model` loaded from the watcher's cache-model-v1 JSON.
+
+```python
+from tensorcontract.partition_contraction import matrix_network, plan, bind
+
+network, operands = matrix_network(left, right)
+schedule = plan(network, model)
+run = bind(network, schedule, operands)
+result = run()
+```
+
+Omit the model to execute the same contraction order without partitioning.
+A proposed schedule is experimental. Use `select` with the measured
+contraction policy and matching GPU context to require measured savings.
+
+For networks, pass the usual dense TensorNetwork IR and a mapping from
+node names to live tensors. This two-site matrix product state example
+assumes boundary matrices L and R and rank-three cores A and B.
+
+```python
+from tensorcontract import TensorNetwork, Index, TensorNode
+
+net = TensorNetwork(open_indices=("b", "a", "c"))
+values = {"0": L, "1": A, "2": B, "3": R}
+for (name, tensor), ids in zip(values.items(), ("bi", "iaj", "jck", "bk")):
+    for label, size in zip(ids, tensor.shape):
+        net.add_index(Index(label, size))
+    net.add_node(TensorNode(name, tuple(ids)))
+order = (("0", "1"), ("2", "3"), ("_t0", "_t1"))
+run = bind(net, plan(net, model, order=order), values)
+amplitudes = run()
+```
+
+The default order comes from plan_contraction. An explicit order uses
+build_ordered_plan. The tiler tries open labels, counts FP32 input and
+intermediate volumes, and minimizes tile count within the cache heuristic.
+If neither free axis fits independently, canonical matrix products can
+split rows and columns together. Contracted dimensions are never split.
+Tile-independent contractions run once per call, even when weights change.
+The last tile handles nonmultiples. Rank-two and batch matrix products
+use mm and bmm when layouts match. Other dense pairs use einsum.
+
+The footprint estimate excludes layout copies and library workspaces.
+A closed network or infeasible partition keeps the original schedule.
+No hard VRAM limit is enforced. Unit scalar, distinct labels within each
+tensor and unique open labels are required. The prefix _t is reserved.
+Preserve the bound tensor storage, shape, dtype and device. Updates in
+place are visible on the next call. The same output buffer is overwritten
+by subsequent calls. Clone any result that must survive.
