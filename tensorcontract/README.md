@@ -631,3 +631,16 @@ launches, workspace, conversion, placement, precision and SM fraction. They
 describe a schedule, without measuring cache hits or physical DRAM traffic.
 GPU Watt Watcher's `gpu_energy_audit.transfer` combines these descriptors with
 local timing pilots and prior energy studies to reduce the measurement budget.
+
+### Static topology simulation
+
+`tensorcontract.twin.describe(candidate, l2_bytes)` converts a joint candidate
+into an ordered contraction graph without creating any tensors. It numbers
+index labels by first appearance and records the operand references, batch
+and reduction sizes, arithmetic, logical traffic and working set relative
+to L2 at each step. An invariant subtree executes once. A tiled step counts
+repeated reads of untiled inputs. The arithmetic proxy counts a multiply-add
+as two operations, and the working set uses the largest tile. These are
+logical estimates. Vendor scratch, physical cache residency and fusion depend
+on the backend. The companion GPU Watt Watcher module
+`gpu_energy_audit.topology_twin` uses these descriptors for offline forecasts.
